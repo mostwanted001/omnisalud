@@ -1,11 +1,22 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import * as argon2 from 'argon2';
 import { DatabaseService } from '../db/database.service';
+import { clinicMembers, users } from '../db/schema';
+import type { AuthUser } from './decorators';
 
-export type Role = 'admin' | 'dentist' | 'assistant' | 'reception';
+export const VALID_ROLES = ['admin', 'dentist', 'assistant', 'reception'] as const;
+export type Role = (typeof VALID_ROLES)[number];
 export interface JwtPayload { sub: string; cid: string; role: Role }
+
+export interface MeResponse {
+  id: string;
+  email: string;
+  fullName: string;
+  clinicId: string;
+  role: Role;
+}
 
 // Hash falso para que "el email no existe" tarde lo mismo que "clave incorrecta"
 const DUMMY_HASH = argon2.hash('esta-clave-no-pertenece-a-nadie');
@@ -53,6 +64,45 @@ export class AuthService {
     }
 
     const payload: JwtPayload = { sub: user.id, cid: chosen.clinic_id, role: chosen.role };
+    return this.buildLoginResponse(payload, user, chosen);
+  }
+
+  /**
+   * Perfil del usuario autenticado en la clínica del token.
+   * Pasa por withClinic: RLS limita la lectura a la clínica del JWT.
+   * Exige usuario activo y membresía activa en esa clínica; si no, 401 sin detalles.
+   */
+  async me(ctx: AuthUser): Promise<MeResponse> {
+    const row = await this.db.withClinic(ctx, async (tx) => {
+      const rows = await tx
+        .select({
+          id: users.id,
+          email: users.email,
+          fullName: users.fullName,
+          clinicId: clinicMembers.clinicId,
+          role: clinicMembers.role,
+        })
+        .from(users)
+        .innerJoin(clinicMembers, eq(clinicMembers.userId, users.id))
+        .where(and(
+          eq(users.id, ctx.userId),
+          eq(clinicMembers.clinicId, ctx.clinicId),
+          eq(users.isActive, true),
+          eq(clinicMembers.isActive, true),
+        ))
+        .limit(1);
+      return rows[0];
+    });
+
+    if (!row) throw new UnauthorizedException();
+    return row;
+  }
+
+  private async buildLoginResponse(
+    payload: JwtPayload,
+    user: { id: string; full_name: string },
+    chosen: { clinic_id: string; clinic_name: string; role: Role },
+  ) {
     return {
       accessToken: await this.jwt.signAsync(payload),
       user: { id: user.id, fullName: user.full_name },
