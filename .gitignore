@@ -1,0 +1,19 @@
+# secretos
+.env
+.env.*
+!.env.example
+
+# dependencias y builds
+node_modules/
+dist/
+.angular/
+.expo/
+web-build/
+*.tsbuildinfo
+
+# herramientas locales
+.claude/settings.local.json
+
+# sistema y editores
+.DS_Store
+*.log
