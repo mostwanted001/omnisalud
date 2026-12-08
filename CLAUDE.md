@@ -13,6 +13,11 @@ Idioma del proyecto: español (comentarios, mensajes de commit, textos de UI y r
 
 Nadie hace `git commit` ni `git push` salvo Alexis.
 
+Reglas de trabajo para Claude y todos los agentes:
+
+- Nunca reportes una tarea como terminada si `npx tsc --noEmit` (en el paquete que tocaste, p. ej. `api/`) muestra errores.
+- Nunca reviertas archivos con `git checkout`, `git restore` ni `git reset`: si algo quedó mal, corrígelo editando y explícalo.
+
 ## Stack
 
 | Parte | Tecnología |
