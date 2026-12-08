@@ -39,8 +39,22 @@ export const users = pgTable('users', {
   isActive: boolean('is_active').notNull().default(true),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
-  uniqueIndex('users_email_unico').on(sql`lower(${t.email})`),
-]);
+    uniqueIndex('users_email_unico').on(sql`lower(${t.email})`),
+    // Ve su propio usuario, y a los usuarios de la clínica actual
+    pgPolicy('users_ver', {
+      for: 'select', to: appRole,
+      using: sql`${t.id} = app_user_id() OR EXISTS (
+        SELECT 1 FROM clinic_members m
+        WHERE m.user_id = ${t.id} AND m.clinic_id = app_clinic_id()
+      )`,
+    }),
+    // Solo edita su propio usuario
+    pgPolicy('users_editar_propio', {
+      for: 'update', to: appRole,
+      using: sql`${t.id} = app_user_id()`,
+      withCheck: sql`${t.id} = app_user_id()`,
+    }),
+  ]);
 
 // Quién trabaja en qué clínica y con qué rol
 export const clinicMembers = pgTable('clinic_members', {

@@ -15,6 +15,20 @@
       "when": 1796756846801,
       "tag": "0001_clinicas_usuarios",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796758357344,
+      "tag": "0002_auth_funciones",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796758466609,
+      "tag": "0003_users_rls",
+      "breakpoints": true
     }
   ]
 }
