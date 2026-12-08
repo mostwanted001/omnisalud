@@ -8,6 +8,13 @@
       "when": 1796755780383,
       "tag": "0000_base_seguridad",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796756846801,
+      "tag": "0001_clinicas_usuarios",
+      "breakpoints": true
     }
   ]
 }

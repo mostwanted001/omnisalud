@@ -1,10 +1,12 @@
 import { NestFactory } from '@nestjs/core';
-import { AppModule, ObserveInstrument } from './app.module';
+import { ConfigService } from '@nestjs/config';
+import { AppModule } from './app.module';
+import type { Env } from './config/env';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
-    instrument: ObserveInstrument,
-  });
-  await app.listen(process.env.PORT ?? 3000);
+  const app = await NestFactory.create(AppModule);
+  app.enableShutdownHooks(); // cierra el pool de conexiones limpiamente al detener la API
+  const config = app.get<ConfigService<Env, true>>(ConfigService);
+  await app.listen(config.get('PORT', { infer: true }));
 }
-void bootstrap();
+bootstrap();
