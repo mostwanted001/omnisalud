@@ -4,6 +4,8 @@ export const envSchema = z.object({
   APP_ENV: z.enum(['dev', 'qa', 'prod']).default('dev'),
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.string().startsWith('postgres'),
+  JWT_SECRET: z.string().min(32),
+  JWT_TTL_SECONDS: z.coerce.number().int().positive().default(28800),
 });
 
 export type Env = z.infer<typeof envSchema>;

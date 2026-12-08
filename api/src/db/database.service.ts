@@ -49,4 +49,13 @@ export class DatabaseService implements OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     await this.pool.end();
   }
+
+  /**
+   * Solo para llamar a las funciones auth_* (SECURITY DEFINER).
+   * Sin clínica fijada, RLS no deja ver datos en ninguna tabla.
+   */
+  async withoutClinic<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+    return fn(this.db);
+  }
+
 }
