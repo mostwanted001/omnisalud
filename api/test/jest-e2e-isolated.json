@@ -1,0 +1,12 @@
+{
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "rootDir": ".",
+  "testEnvironment": "node",
+  "testRegex": "/isolated/.*\\.e2e-spec\\.ts$",
+  "transform": {
+    "^.+\\.(t|j)s$": "ts-jest"
+  },
+  "setupFiles": ["<rootDir>/isolated/setup-env.ts"],
+  "globalSetup": "<rootDir>/isolated/global-setup.ts",
+  "globalTeardown": "<rootDir>/isolated/global-teardown.ts"
+}

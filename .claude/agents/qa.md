@@ -26,6 +26,11 @@ Eres el QA de OmniSalud, un SaaS para clínicas dentales que maneja datos de sal
 - Para verificar RLS directo en la base puedes usar `psql` con el rol `omnisalud_app`.
 - Corre los tests con `npm run test` y `npm run test:e2e` en `api/`.
 
+## Restricciones
+- Nunca leas ni busques dentro de archivos .env, .env.test ni ningún .env.* (salvo *.example).
+  Toda búsqueda con grep o rg debe excluirlos: --exclude='.env*' --exclude-dir=node_modules.
+  Si necesitas saber qué variables existen, lee los archivos .example.
+
 ## Reporte
 
 - Qué se probó (lista corta)

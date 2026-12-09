@@ -4,19 +4,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import * as argon2 from 'argon2';
 import { DatabaseService } from '../db/database.service';
 import { clinicMembers, users } from '../db/schema';
-import type { AuthUser } from './decorators';
-
-export const VALID_ROLES = ['admin', 'dentist', 'assistant', 'reception'] as const;
-export type Role = (typeof VALID_ROLES)[number];
-export interface JwtPayload { sub: string; cid: string; role: Role }
-
-export interface MeResponse {
-  id: string;
-  email: string;
-  fullName: string;
-  clinicId: string;
-  role: Role;
-}
+import type { AuthUser, JwtPayload, MeResponse, Role } from './auth.types';
 
 // Hash falso para que "el email no existe" tarde lo mismo que "clave incorrecta"
 const DUMMY_HASH = argon2.hash('esta-clave-no-pertenece-a-nadie');

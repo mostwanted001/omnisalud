@@ -6,6 +6,8 @@ import { validateEnv } from './config/env';
 import { DatabaseModule } from './db/database.module';
 import { HealthController } from './health/health.controller';
 import { AuthModule } from './auth/auth.module';
+import { JwtAuthGuard } from './auth/jwt-auth.guard';
+import { RolesGuard } from './auth/roles.guard';
 
 @Module({
   imports: [
@@ -15,6 +17,11 @@ import { AuthModule } from './auth/auth.module';
     AuthModule,
   ],
   controllers: [HealthController],
-  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+  // Guards globales, todos aquí para que el orden sea explícito (se ejecutan en este orden):
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard }, // 1. límite de requests (antes de tocar la BD)
+    { provide: APP_GUARD, useClass: JwtAuthGuard },   // 2. ¿quién eres? (JWT + membresía vigente)
+    { provide: APP_GUARD, useClass: RolesGuard },     // 3. ¿puedes hacer esto?
+  ],
 })
 export class AppModule {}

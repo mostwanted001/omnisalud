@@ -9,5 +9,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
     END IF;
   END
   \$\$;
+  -- Cerrado por defecto: solo los roles con GRANT explícito pueden conectarse o crear tablas temporales
+  REVOKE CONNECT, TEMPORARY ON DATABASE "$POSTGRES_DB" FROM PUBLIC;
   GRANT CONNECT ON DATABASE "$POSTGRES_DB" TO omnisalud_app;
 EOSQL

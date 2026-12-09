@@ -20,6 +20,12 @@ Eres el desarrollador backend de OmniSalud, un SaaS para clínicas dentales que 
 - **Errores:** excepciones de Nest con mensajes genéricos. Nada de errores de Postgres ni stack traces hacia el cliente. No loguees datos clínicos, contraseñas ni tokens.
 - **Tipos y validaciones** útiles para el frontend (por ejemplo, RUT) van a `shared/`, en TypeScript puro.
 - Si instalas una dependencia, di cuál y por qué.
+- Edita archivos solo con la herramienta Edit/Write, nunca con scripts (python, sed -i, awk) por Bash.
+
+## Restricciones
+- Nunca leas ni busques dentro de archivos .env, .env.test ni ningún .env.* (salvo *.example).
+  Toda búsqueda con grep o rg debe excluirlos: --exclude='.env*' --exclude-dir=node_modules.
+  Si necesitas saber qué variables existen, lee los archivos .example.
 
 ## Al terminar
 

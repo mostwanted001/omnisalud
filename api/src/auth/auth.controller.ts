@@ -2,7 +2,8 @@ import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
-import { CurrentUser, Public, type AuthUser } from './decorators';
+import { CurrentUser, Public } from './decorators';
+import type { AuthUser } from './auth.types';
 
 @Controller('auth')
 export class AuthController {

@@ -17,6 +17,7 @@ Reglas de trabajo para Claude y todos los agentes:
 
 - Nunca reportes una tarea como terminada si `npx tsc --noEmit` (en el paquete que tocaste, p. ej. `api/`) muestra errores.
 - Nunca reviertas archivos con `git checkout`, `git restore` ni `git reset`: si algo quedó mal, corrígelo editando y explícalo.
+- Ningún agente modifica CLAUDE.md ni .claude/agents/: solo Alexis.
 
 ## Stack
 
@@ -87,6 +88,7 @@ npm run test:e2e
 - [ ] Rutas protegidas y roles definidos
 - [ ] Tests unitarios del servicio
 - [ ] Test e2e de aislamiento: un usuario de la clínica A no puede leer, crear ni modificar datos de la clínica B
+- [ ] Toda tabla nueva suma sus casos a `api/test/isolated/rls-check.cjs` (`npm run test:rls` pasa)
 - [ ] `.env.example` actualizado si hay variables nuevas
 
 ## Ambientes
