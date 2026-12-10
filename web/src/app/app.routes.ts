@@ -1,5 +1,7 @@
 import { Routes } from '@angular/router';
-import { authGuard, guestGuard } from './core/auth/auth.guards';
+import { authGuard, guestGuard, roleGuard } from './core/auth/auth.guards';
+
+const soon = () => import('./features/comming-soon/comming-soon').then((m) => m.ComingSoon);
 
 export const routes: Routes = [
   {
@@ -10,9 +12,20 @@ export const routes: Routes = [
   },
   {
     path: '',
-    canActivate: [authGuard],
-    title: 'OmniSalud',
-    loadComponent: () => import('./features/home/home').then((m) => m.Home),
+    canActivate: [authGuard], // protege todas las rutas hijas
+    loadComponent: () => import('./layout/shell/shell').then((m) => m.Shell),
+    children: [
+      { path: '', title: 'Inicio · OmniSalud',
+        loadComponent: () => import('./features/home/home').then((m) => m.Home) },
+      { path: 'agenda', title: 'Agenda · OmniSalud', data: { title: 'Agenda' }, loadComponent: soon },
+      { path: 'pacientes', title: 'Pacientes · OmniSalud', data: { title: 'Pacientes' }, loadComponent: soon },
+      { path: 'presupuestos', title: 'Presupuestos · OmniSalud', data: { title: 'Presupuestos' },
+        canActivate: [roleGuard(['admin', 'dentist', 'reception'])], loadComponent: soon },
+      { path: 'equipo', title: 'Equipo · OmniSalud', data: { title: 'Equipo' },
+        canActivate: [roleGuard(['admin'])], loadComponent: soon },
+      { path: 'configuracion', title: 'Configuración · OmniSalud', data: { title: 'Configuración' },
+        canActivate: [roleGuard(['admin'])], loadComponent: soon },
+    ],
   },
   { path: '**', redirectTo: '' },
 ];

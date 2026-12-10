@@ -3,7 +3,7 @@
 .env.*
 !.env.example
 !.env.*.example
-!.env.test.example
+
 
 # dependencias y builds
 node_modules/

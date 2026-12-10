@@ -2,15 +2,10 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, inject, signal } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
-import type { ClinicOption, Role } from '../../../core/auth/auth.models';
+import { ROLE_LABEL, type ClinicOption, type Role } from '../../../core/auth/auth.models';
 import { AuthService } from '../../../core/auth/auth.service';
 
-const ROLE_LABEL: Record<Role, string> = {
-  admin: 'Administrador',
-  dentist: 'Dentista',
-  assistant: 'Asistente',
-  reception: 'Recepción',
-};
+
 
 @Component({
   selector: 'app-login',

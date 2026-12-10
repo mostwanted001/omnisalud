@@ -19,3 +19,10 @@ export interface Session {
   clinic: LoginSuccess['clinic'];
   role: Role;
 }
+
+export const ROLE_LABEL: Record<Role, string> = {
+  admin: 'Administrador',
+  dentist: 'Dentista',
+  assistant: 'Asistente',
+  reception: 'Recepción',
+};

@@ -1,0 +1,99 @@
+<div class="min-h-dvh bg-canvas lg:flex">
+  <!-- Fondo oscuro al abrir el menú en móvil -->
+  @if (sidebarOpen()) {
+    <div class="fixed inset-0 z-30 bg-ink/40 lg:hidden" (click)="sidebarOpen.set(false)" aria-hidden="true"></div>
+  }
+
+  <!-- Barra lateral -->
+  <aside
+    class="fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-line bg-white transition-transform duration-200 lg:sticky lg:top-0 lg:h-dvh lg:translate-x-0"
+    [class.-translate-x-full]="!sidebarOpen()"
+  >
+    <div class="flex h-16 items-center gap-2.5 border-b border-line px-5">
+      <img src="brand/omnisalud-icon.png" alt="" class="size-8" />
+      <span class="text-lg font-bold tracking-tight text-primary">Omni<span class="font-medium">Salud</span></span>
+    </div>
+
+    <nav class="flex-1 space-y-1 overflow-y-auto p-3" aria-label="Menú principal">
+      @for (item of nav(); track item.path) {
+        <a
+          [routerLink]="item.path"
+          routerLinkActive="!bg-primary/5 !text-primary"
+          [routerLinkActiveOptions]="{ exact: item.path === '/' }"
+          ariaCurrentWhenActive="page"
+          class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-ink/70 transition hover:bg-canvas hover:text-ink"
+        >
+          <svg class="size-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
+            @for (d of item.icon; track $index) {
+              <path stroke-linecap="round" stroke-linejoin="round" [attr.d]="d" />
+            }
+          </svg>
+          {{ item.label }}
+        </a>
+      }
+    </nav>
+
+    <div class="border-t border-line p-4">
+      <p class="text-xs text-muted">Clínica</p>
+      <p class="truncate text-sm font-semibold text-ink">{{ session()?.clinic?.name }}</p>
+    </div>
+  </aside>
+
+  <!-- Columna principal -->
+  <div class="flex min-w-0 flex-1 flex-col">
+    <header class="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-line bg-white/80 px-4 backdrop-blur lg:px-8">
+      <button
+        type="button" (click)="sidebarOpen.set(true)"
+        class="-ml-1 rounded-lg p-2 text-ink/70 hover:bg-canvas lg:hidden" aria-label="Abrir menú"
+      >
+        <svg class="size-6" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+        </svg>
+      </button>
+
+      <p class="truncate text-sm font-semibold text-ink lg:hidden">{{ session()?.clinic?.name }}</p>
+
+      <!-- Menú del usuario -->
+      <div class="relative ml-auto">
+        <button
+          type="button" (click)="userMenuOpen.update((v) => !v)"
+          aria-haspopup="menu" [attr.aria-expanded]="userMenuOpen()"
+          class="flex items-center gap-3 rounded-lg p-1.5 transition hover:bg-canvas"
+        >
+          <span class="grid size-9 place-items-center rounded-full bg-secondary/15 text-sm font-semibold text-secondary">{{ initials() }}</span>
+          <span class="hidden text-left sm:block">
+            <span class="block text-sm font-medium text-ink">{{ session()?.user?.fullName }}</span>
+            <span class="block text-xs text-muted">{{ roleLabel() }}</span>
+          </span>
+          <svg class="hidden size-4 text-muted sm:block" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" />
+          </svg>
+        </button>
+
+        @if (userMenuOpen()) {
+          <div class="fixed inset-0 z-10" (click)="userMenuOpen.set(false)" aria-hidden="true"></div>
+          <div role="menu" class="absolute right-0 z-20 mt-2 w-60 rounded-xl border border-line bg-white p-1.5 shadow-lg shadow-primary/5">
+            <div class="px-3 py-2">
+              <p class="truncate text-sm font-medium text-ink">{{ session()?.user?.fullName }}</p>
+              <p class="text-xs text-muted">{{ roleLabel() }} · {{ session()?.clinic?.name }}</p>
+            </div>
+            <div class="my-1 h-px bg-line"></div>
+            <button
+              type="button" role="menuitem" (click)="logout()"
+              class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-danger transition hover:bg-danger/5"
+            >
+              <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="1.75" stroke="currentColor" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15m3 0 3-3m0 0-3-3m3 3H9" />
+              </svg>
+              Cerrar sesión
+            </button>
+          </div>
+        }
+      </div>
+    </header>
+
+    <main class="flex-1 p-4 sm:p-6 lg:p-8">
+      <router-outlet />
+    </main>
+  </div>
+</div>
