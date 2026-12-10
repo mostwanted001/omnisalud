@@ -1,0 +1,150 @@
+<main class="grid min-h-dvh lg:grid-cols-2">
+  <!-- Formulario -->
+  <section class="flex items-center justify-center bg-white px-6 py-12">
+    <div class="w-full max-w-sm">
+      <img src="brand/omnisalud-logo.png" alt="OmniSalud" class="mx-auto mb-10 h-24 w-auto lg:hidden" />
+      <img src="brand/omnisalud-icon.png" alt="" class="mb-8 hidden size-11 lg:block" />
+
+      @if (!clinics()) {
+        <h1 class="text-2xl font-semibold tracking-tight text-ink">Inicia sesión</h1>
+        <p class="mt-2 text-sm text-muted">Ingresa con tu cuenta de la clínica.</p>
+
+        @if (error(); as msg) {
+          <div role="alert" class="mt-6 flex items-start gap-2 rounded-lg border border-danger/20 bg-danger/5 px-3 py-2.5 text-sm text-danger">
+            <svg class="mt-0.5 size-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-9 3.75h.008v.008H12v-.008Z" />
+            </svg>
+            <span>{{ msg }}</span>
+          </div>
+        }
+
+        <form [formGroup]="form" (ngSubmit)="submit()" novalidate class="mt-8 space-y-5">
+          <!-- Correo -->
+          <div>
+            <label for="email" class="block text-sm font-medium text-ink">Correo electrónico</label>
+            <div class="relative mt-1.5">
+              <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-muted">
+                <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0 0 19.5 4.5h-15a2.25 2.25 0 0 0-2.25 2.25m19.5 0v.243a2.25 2.25 0 0 1-1.07 1.916l-7.5 4.615a2.25 2.25 0 0 1-2.36 0L3.32 8.91a2.25 2.25 0 0 1-1.07-1.916V6.75" />
+                </svg>
+              </span>
+              <input
+                id="email" type="email" formControlName="email"
+                autocomplete="username" inputmode="email" placeholder="nombre@clinica.cl"
+                [attr.aria-invalid]="invalid('email')" aria-describedby="email-error"
+                class="block w-full rounded-lg border border-line bg-white py-2.5 pr-3 pl-10 text-sm text-ink shadow-xs transition placeholder:text-muted/60 focus:border-secondary focus:ring-4 focus:ring-secondary/15 focus:outline-none aria-[invalid=true]:border-danger aria-[invalid=true]:focus:ring-danger/15"
+              />
+            </div>
+            @if (invalid('email')) {
+              <p id="email-error" class="mt-1.5 text-xs text-danger">Ingresa un correo válido.</p>
+            }
+          </div>
+
+          <!-- Contraseña -->
+          <div>
+            <label for="password" class="block text-sm font-medium text-ink">Contraseña</label>
+            <div class="relative mt-1.5">
+              <span class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-muted">
+                <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+                </svg>
+              </span>
+              <input
+                id="password" [type]="showPassword() ? 'text' : 'password'" formControlName="password"
+                autocomplete="current-password" placeholder="••••••••"
+                [attr.aria-invalid]="invalid('password')" aria-describedby="password-error"
+                class="block w-full rounded-lg border border-line bg-white py-2.5 pr-11 pl-10 text-sm text-ink shadow-xs transition placeholder:text-muted/60 focus:border-secondary focus:ring-4 focus:ring-secondary/15 focus:outline-none aria-[invalid=true]:border-danger aria-[invalid=true]:focus:ring-danger/15"
+              />
+              <button
+                type="button" (click)="showPassword.update((v) => !v)"
+                [attr.aria-label]="showPassword() ? 'Ocultar contraseña' : 'Mostrar contraseña'"
+                [attr.aria-pressed]="showPassword()"
+                class="absolute inset-y-0 right-0 flex items-center rounded-r-lg px-3 text-muted transition hover:text-ink focus-visible:ring-2 focus-visible:ring-secondary/40 focus-visible:outline-none"
+              >
+                @if (showPassword()) {
+                  <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3.98 8.223A10.477 10.477 0 0 0 1.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.451 10.451 0 0 1 12 4.5c4.756 0 8.773 3.162 10.065 7.498a10.522 10.522 0 0 1-4.293 5.774M6.228 6.228 3 3m3.228 3.228 3.65 3.65m7.894 7.894L21 21m-3.228-3.228-3.65-3.65m0 0a3 3 0 1 0-4.243-4.243m4.242 4.242L9.88 9.88" />
+                  </svg>
+                } @else {
+                  <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" />
+                  </svg>
+                }
+              </button>
+            </div>
+            @if (invalid('password')) {
+              <p id="password-error" class="mt-1.5 text-xs text-danger">Ingresa tu contraseña.</p>
+            }
+          </div>
+
+          <button
+            type="submit" [disabled]="loading()"
+            class="flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-primary-hover focus-visible:ring-4 focus-visible:ring-primary/25 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-70"
+          >
+            @if (loading()) {
+              <svg class="size-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 0 1 8-8v4a4 4 0 0 0-4 4H4z" />
+              </svg>
+              Ingresando…
+            } @else {
+              Ingresar
+            }
+          </button>
+        </form>
+      } @else {
+        <!-- Selección de clínica -->
+        <h1 class="text-2xl font-semibold tracking-tight text-ink">Elige una clínica</h1>
+        <p class="mt-2 text-sm text-muted">Tu cuenta tiene acceso a más de una clínica.</p>
+
+        <ul class="mt-6 space-y-3">
+          @for (c of clinics(); track c.id) {
+            <li>
+              <button
+                type="button" (click)="submit(c.id)" [disabled]="loading()"
+                class="group flex w-full items-center justify-between rounded-xl border border-line bg-white px-4 py-3 text-left transition hover:border-secondary hover:bg-secondary/5 focus-visible:ring-4 focus-visible:ring-secondary/15 focus-visible:outline-none disabled:opacity-60"
+              >
+                <span>
+                  <span class="block font-medium text-ink">{{ c.name }}</span>
+                  <span class="block text-xs text-muted">{{ roleLabel[c.role] }}</span>
+                </span>
+                <svg class="size-5 text-muted transition group-hover:translate-x-0.5 group-hover:text-secondary" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+                </svg>
+              </button>
+            </li>
+          }
+        </ul>
+
+        <button type="button" (click)="back()" class="mt-6 text-sm font-medium text-primary hover:underline">
+          ← Usar otra cuenta
+        </button>
+      }
+
+      <p class="mt-12 text-center text-xs text-muted">© 2026 OmniSalud</p>
+    </div>
+  </section>
+
+  <!-- Panel de marca -->
+  <aside class="relative hidden items-center justify-center overflow-hidden bg-linear-to-br from-canvas via-white to-accent/15 p-12 lg:flex">
+    <div class="absolute -top-24 -right-24 size-[28rem] rounded-full bg-secondary/20 blur-3xl" aria-hidden="true"></div>
+    <div class="absolute -bottom-32 -left-16 size-[28rem] rounded-full bg-primary/15 blur-3xl" aria-hidden="true"></div>
+
+    <div class="relative max-w-md">
+      <img src="brand/omnisalud-logo.png" alt="" class="mx-auto w-80" />
+      <p class="mt-10 text-center text-lg text-ink/80">La gestión de tu clínica dental, simple y segura.</p>
+
+      <ul class="mt-8 space-y-3 text-sm text-ink/80">
+        @for (b of ['Agenda, fichas y odontograma en un solo lugar', 'Acceso por rol para cada miembro del equipo', 'Los datos de cada clínica, aislados del resto']; track b) {
+          <li class="flex items-center gap-3 rounded-xl bg-white/70 px-4 py-3 shadow-xs ring-1 ring-line/60 backdrop-blur">
+            <svg class="size-5 shrink-0 text-secondary" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+            </svg>
+            {{ b }}
+          </li>
+        }
+      </ul>
+    </div>
+  </aside>
+</main>

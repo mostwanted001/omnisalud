@@ -1,0 +1,22 @@
+/* You can add global styles to this file, and also import other style files */
+
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #00487e;
+  --color-primary-hover: #003a66;
+  --color-secondary: #008a8a;
+  --color-accent: #54a2cc;
+  --color-ink: #1f2a37;
+  --color-muted: #676767;
+  --color-canvas: #f4f7fa;
+  --color-line: #dde3ea;
+  --color-danger: #c62828;
+
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+@layer base {
+  html, body { @apply h-full; }
+  body { @apply bg-canvas text-ink antialiased; }
+}
