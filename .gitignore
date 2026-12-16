@@ -12,6 +12,10 @@ dist/
 .expo/
 web-build/
 *.tsbuildinfo
+# shared/ se consume como fuente TS: nunca lleva compilados junto a los .ts
+shared/src/**/*.js
+shared/src/**/*.js.map
+shared/src/**/*.d.ts
 
 # herramientas locales
 .claude/settings.local.json

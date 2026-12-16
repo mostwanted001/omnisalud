@@ -1,8 +1,9 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "rootDir": "./src"
+    // Incluye ../shared: la salida queda en dist/api/src/** y dist/shared/src/**
+    "rootDir": ".."
   },
-  "include": ["src"],
+  "include": ["src", "../shared/src"],
   "exclude": ["node_modules", "test", "dist", "**/*spec.ts"]
 }

@@ -1,0 +1,16 @@
+{
+  // Solo para revisar tipos y para el editor: shared/ se consume como fuente TS.
+  // noEmit evita dejar .js junto a los .ts (Jest resuelve .js antes que .ts).
+  "compilerOptions": {
+    "noEmit": true,
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "types": [],
+    "isolatedModules": true,
+    "strict": true,
+    "skipLibCheck": true
+  },
+  "include": ["src"]
+}

@@ -1,0 +1,6 @@
+{
+  "name": "@omnisalud/shared",
+  "private": true,
+  "description": "Tipos y validaciones compartidas (TypeScript puro, sin Angular ni React). Se consume como fuente TS, sin build propio.",
+  "type": "commonjs"
+}
