@@ -272,7 +272,10 @@ describe('Errores (e2e) - x-request-id y error de BD sin fugas en el log', () =>
   let filterSpy: jest.SpyInstance;
 
   beforeAll(async () => {
-    const originalCatch = AllExceptionsFilter.prototype.catch;
+    // Se lee del descriptor (no como `prototype.catch`) para no referenciar un método
+    // sin enlazar; se invoca abajo con .call(this, ...), igual que antes.
+    const originalCatch = Object.getOwnPropertyDescriptor(AllExceptionsFilter.prototype, 'catch')!
+      .value as (this: AllExceptionsFilter, ...args: Parameters<AllExceptionsFilter['catch']>) => void;
     filterSpy = jest.spyOn(AllExceptionsFilter.prototype, 'catch').mockImplementation(function (
       this: AllExceptionsFilter, exception, host,
     ) {

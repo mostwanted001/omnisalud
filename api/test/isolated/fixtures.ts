@@ -266,13 +266,31 @@ export async function withAppQueryKilled<T>(
 }
 
 /**
- * Borra solo filas de las fixtures, por UUID fijo:
- * membresías de las clínicas A/B o de los usuarios fixture, luego usuarios y clínicas.
- * Si en el futuro hay tablas con FK a clinics/users, agregar aquí su limpieza
- * (siempre filtrando por clinic_id IN (A, B)) antes de borrar las clínicas.
+ * Borra solo filas de las fixtures, por UUID fijo, en orden de dependencias:
+ * 1. pacientes de las clínicas A/B (los crean los tests vía API). Van primero por
+ *    sus FKs a clinics, users y la compuesta (clinic_id, created_by) → clinic_members;
+ * 2. membresías de las clínicas A/B o de los usuarios fixture;
+ * 3. usuarios y clínicas.
+ * Si en el futuro hay más tablas con FK a clinics/users, agregar aquí su limpieza
+ * (siempre filtrando por clinic_id IN (A, B)) antes de borrar membresías y clínicas.
+ *
+ * DEPENDENCIA: patients tiene FORCE ROW LEVEL SECURITY y sus políticas son solo
+ * TO omnisalud_app, así que un dueño NO superusuario no vería ni borraría ninguna
+ * fila (el DELETE afectaría 0 filas sin error y luego fallaría la FK al borrar
+ * membresías). Hoy funciona porque omnisalud_owner es superusuario en dev y los
+ * superusuarios ignoran RLS. Plan futuro (I-3, no implementado): un rol de limpieza
+ * con BYPASSRLS solo en omnisalud_test. Por eso se verifica el conteo abajo.
  */
 export async function cleanupFixtures(): Promise<void> {
   await withOwner(async (c) => {
+    await c.query(`DELETE FROM patients WHERE clinic_id = ANY($1::uuid[])`, [CLINIC_IDS]);
+    const left = await c.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM patients WHERE clinic_id = ANY($1::uuid[])`,
+      [CLINIC_IDS],
+    );
+    if (left.rows[0].n !== 0) {
+      throw new Error('[fixtures] quedaron pacientes de A/B: el rol de limpieza no salta RLS (ver I-3)');
+    }
     await c.query(
       `DELETE FROM clinic_members
        WHERE clinic_id = ANY($1::uuid[]) OR user_id = ANY($2::uuid[])`,

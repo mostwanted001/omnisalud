@@ -117,6 +117,74 @@ async function check(c, name, ctx, sql, params, expect) {
   await check(c, 'CREATE TABLE en public → 42501 (sin CREATE)', null,
     `CREATE TABLE qa_intrusa (x int)`, [], denied);
 
+  // ---------------------------------------------------------------------------
+  // patients (FORCE RLS, UPDATE por columnas, sin DELETE/TRUNCATE)
+  // Los pacientes de fixture los crea la suite e2e por la API (KEEP_FIXTURES=1).
+  // Precondición, leída como omnisalud_app con el contexto de cada clínica: debe
+  // haber al menos un paciente en A y otro en B; si no, los casos sobre B serían vacíos.
+  // ---------------------------------------------------------------------------
+  const ctxB = { clinic: B, user: B_ADMIN };
+  async function firstPatient(ctx) {
+    await c.query('BEGIN');
+    try {
+      await c.query(`SELECT set_config('app.clinic_id', $1, true), set_config('app.user_id', $2, true)`, [ctx.clinic, ctx.user]);
+      const r = await c.query('SELECT id FROM patients ORDER BY internal_number LIMIT 1');
+      return r.rows[0]?.id;
+    } finally {
+      await c.query('ROLLBACK');
+    }
+  }
+  const pA = await firstPatient(ctxA);
+  const pB = await firstPatient(ctxB);
+  results.push({ pass: Boolean(pA && pB), name: 'patients: precondición, hay pacientes en A y en B (vistos con su propio contexto)', outcome: `A=${pA ? 'sí' : 'no'} B=${pB ? 'sí' : 'no'}` });
+
+  if (pA && pB) {
+    // INSERT válido salvo lo que cada caso rompe; internal_number alto para no chocar
+    const insert = (clinic, createdBy, docType, docNumber) => [
+      `INSERT INTO patients (clinic_id, internal_number, document_type, document_number, first_name, last_name, created_by)
+       VALUES ($1, 999999, $2, $3, 'RLS', 'Check', $4)`,
+      [clinic, docType, docNumber, createdBy],
+    ];
+
+    await check(c, 'patients sin contexto: count(*) → 0', null, `SELECT count(*) n FROM patients`, [], zero);
+    await check(c, 'patients A: SELECT de B (por clinic_id) → 0', ctxA, `SELECT count(*) n FROM patients WHERE clinic_id = $1`, [B], zero);
+    await check(c, 'patients A: SELECT del paciente de B (por id) → 0', ctxA, `SELECT count(*) n FROM patients WHERE id = $1`, [pB], zero);
+    await check(c, 'patients A: SELECT del propio paciente de A → 1 (control)', ctxA,
+      `SELECT count(*) n FROM patients WHERE id = $1`, [pA], (o) => o.ok && Number(o.rows[0].n) === 1);
+    await check(c, 'patients A: INSERT con clinic_id = B → RLS 42501', ctxA, ...insert(B, B_ADMIN, 'pasaporte', 'RLSB1'), denied);
+    await check(c, 'patients A: UPDATE del paciente de B → 0 filas', ctxA,
+      `UPDATE patients SET first_name = 'Hack' WHERE id = $1`, [pB], noRows);
+    await check(c, 'patients A: UPDATE is_active de B (archivar) → 0 filas', ctxA,
+      `UPDATE patients SET is_active = false WHERE clinic_id = $1`, [B], noRows);
+    await check(c, 'patients A: UPDATE SET clinic_id = B → 42501', ctxA,
+      `UPDATE patients SET clinic_id = $1 WHERE id = $2`, [B, pA], denied);
+    await check(c, 'patients A: UPDATE SET internal_number → 42501', ctxA,
+      `UPDATE patients SET internal_number = 424242 WHERE id = $1`, [pA], denied);
+    await check(c, 'patients A: UPDATE SET created_by → 42501', ctxA,
+      `UPDATE patients SET created_by = $1 WHERE id = $2`, [A_RECEP, pA], denied);
+    await check(c, 'patients A: UPDATE SET created_at → 42501', ctxA,
+      `UPDATE patients SET created_at = now() - interval '1 year' WHERE id = $1`, [pA], denied);
+    await check(c, 'patients A: UPDATE SET updated_at → 42501', ctxA,
+      `UPDATE patients SET updated_at = now() - interval '1 year' WHERE id = $1`, [pA], denied);
+    await check(c, 'patients A: UPDATE SET id → 42501', ctxA,
+      `UPDATE patients SET id = gen_random_uuid() WHERE id = $1`, [pA], denied);
+    await check(c, 'patients A: UPDATE editable del propio (first_name) → 1 fila (control)', ctxA,
+      `UPDATE patients SET first_name = first_name WHERE id = $1`, [pA], (o) => o.ok && o.rowCount === 1);
+    await check(c, 'patients A: DELETE del propio → 42501', ctxA, `DELETE FROM patients WHERE id = $1`, [pA], denied);
+    await check(c, 'patients A: DELETE de B → 42501', ctxA, `DELETE FROM patients WHERE id = $1`, [pB], denied);
+    await check(c, 'patients: TRUNCATE → 42501', null, `TRUNCATE patients`, [], denied);
+    await check(c, 'patients A: INSERT con created_by de un usuario de B → 23503 (FK compuesta)', ctxA,
+      ...insert(A, B_ADMIN, 'pasaporte', 'RLSFK1'), (o) => !o.ok && o.code === '23503');
+    await check(c, 'patients A: INSERT con RUT mal formado (con puntos) → 23514', ctxA,
+      ...insert(A, A_ADMIN, 'rut', '12.345.678-5'), (o) => !o.ok && o.code === '23514');
+    await check(c, 'patients A: INSERT con RUT k minúscula → 23514', ctxA,
+      ...insert(A, A_ADMIN, 'rut', '1234567-k'), (o) => !o.ok && o.code === '23514');
+    await check(c, 'patients A: INSERT pasaporte con letras → OK (dentro del ROLLBACK)', ctxA,
+      ...insert(A, A_ADMIN, 'pasaporte', 'RLSAB123'), (o) => o.ok && o.rowCount === 1);
+    await check(c, 'patients: ALTER TABLE NO FORCE ROW LEVEL SECURITY → 42501 (no es dueño)', null,
+      `ALTER TABLE patients NO FORCE ROW LEVEL SECURITY`, [], denied);
+  }
+
   await c.end();
   for (const r of results) console.log(`${r.pass ? 'PASA ' : 'FALLA'} | ${r.name} | ${r.outcome}`);
   const passed = results.filter((r) => r.pass).length;
