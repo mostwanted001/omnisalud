@@ -10,4 +10,9 @@ async function bootstrap() {
   const config = app.get<ConfigService<Env, true>>(ConfigService);
   await app.listen(config.get('PORT', { infer: true }));
 }
-bootstrap();
+// Si el arranque falla, salir con código 1. No se imprime el error: podría incluir
+// la URL de conexión u otros valores de configuración.
+bootstrap().catch(() => {
+  process.stderr.write('No se pudo iniciar la API\n');
+  process.exit(1);
+});
