@@ -20,3 +20,14 @@
   html, body { @apply h-full; }
   body { @apply bg-canvas text-ink antialiased; }
 }
+
+@layer components {
+  .field-label { @apply mb-1.5 block text-sm font-medium text-ink; }
+  .field-input {
+    @apply h-11 w-full rounded-xl border border-line bg-white px-3.5 text-sm text-ink outline-none transition
+           placeholder:text-muted/60 focus:border-primary focus:ring-4 focus:ring-primary/10;
+  }
+  .field-input.is-invalid { @apply border-danger focus:border-danger focus:ring-danger/10; }
+  .field-error { @apply mt-1.5 text-xs text-danger; }
+  .field-hint { @apply mt-1.5 text-xs text-muted; }
+}

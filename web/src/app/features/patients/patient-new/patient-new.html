@@ -1,0 +1,226 @@
+<form [formGroup]="form" (ngSubmit)="submit()" novalidate class="mx-auto max-w-4xl">
+  <!-- Encabezado -->
+  <a routerLink="/pacientes" class="inline-flex items-center gap-1 text-sm text-muted transition hover:text-ink">
+    <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
+    </svg>
+    Pacientes
+  </a>
+  <h1 class="mt-2 text-2xl font-semibold tracking-tight text-ink">Nuevo paciente</h1>
+  <p class="mt-1 text-sm text-muted">Los campos con <span class="text-danger">*</span> son obligatorios. El resto lo puedes completar después.</p>
+
+  @if (serverError()) {
+    <div role="alert" class="mt-6 rounded-xl border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger">{{ serverError() }}</div>
+  }
+
+  <!-- 1. Identificación -->
+  <section class="mt-8 rounded-2xl border border-line bg-white p-5 sm:p-6">
+    <h2 class="font-semibold text-ink">Identificación</h2>
+    <div class="mt-5 grid gap-5 sm:grid-cols-6">
+      <div class="sm:col-span-2">
+        <label class="field-label" for="documentType">Tipo de documento</label>
+        <select id="documentType" formControlName="documentType" class="field-input">
+          <option value="rut">RUT</option>
+          <option value="pasaporte">Pasaporte</option>
+          <option value="otro">Otro</option>
+        </select>
+      </div>
+
+      <div class="sm:col-span-4">
+        <label class="field-label" for="documentNumber">
+          {{ isRut() ? 'RUT' : 'N° de documento' }} <span class="text-danger">*</span>
+        </label>
+        <input id="documentNumber" formControlName="documentNumber" (input)="onDocumentInput()"
+          [placeholder]="isRut() ? '12.345.678-9' : ''" autocomplete="off"
+          class="field-input tabular-nums" [class.is-invalid]="invalid('documentNumber')" />
+        @if (invalid('documentNumber')) {
+          <p class="field-error">
+            {{ form.controls.documentNumber.hasError('required') ? 'Ingresa el documento.' : 'El RUT no es válido. Revisa el dígito verificador.' }}
+          </p>
+        }
+        @if (duplicate(); as d) {
+          <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-accent/40 bg-accent/10 px-3 py-2 text-sm text-ink">
+            <span>Este documento ya pertenece a <strong>{{ d.firstName }} {{ d.lastName }}</strong> (ficha #{{ d.internalNumber }}).</span>
+            <a [routerLink]="['/pacientes', d.id]" class="font-medium text-primary hover:underline">Ver ficha</a>
+          </div>
+        }
+      </div>
+
+      <div class="sm:col-span-3">
+        <label class="field-label" for="firstName">Nombres <span class="text-danger">*</span></label>
+        <input id="firstName" formControlName="firstName" (blur)="capitalize('firstName')" autocomplete="off" class="field-input" [class.is-invalid]="invalid('firstName')" />
+        @if (invalid('firstName')) { <p class="field-error">Ingresa los nombres.</p> }
+      </div>
+
+      <div class="sm:col-span-3">
+        <label class="field-label" for="lastName">Apellidos <span class="text-danger">*</span></label>
+        <input id="lastName" formControlName="lastName" (blur)="capitalize('lastName')" autocomplete="off" class="field-input" [class.is-invalid]="invalid('lastName')" />
+        @if (invalid('lastName')) { <p class="field-error">Ingresa los apellidos.</p> }
+      </div>
+
+      <div class="sm:col-span-6">
+        <label class="field-label" for="socialName">Nombre social</label>
+        <input id="socialName" formControlName="socialName" (blur)="capitalize('socialName')" autocomplete="off" class="field-input" />
+        <p class="field-hint">Si el paciente usa un nombre distinto al legal, lo mostraremos en la agenda y en la lista.</p>
+      </div>
+
+      <div class="sm:col-span-3">
+        <label class="field-label" for="birthDate">Fecha de nacimiento</label>
+        <input id="birthDate" type="date" formControlName="birthDate" [max]="today" class="field-input" [class.is-invalid]="invalid('birthDate')" />
+        @if (invalid('birthDate')) { <p class="field-error">La fecha no puede ser futura.</p> }
+      </div>
+
+      <div class="sm:col-span-3">
+        <label class="field-label" for="sex">Sexo</label>
+        <select id="sex" formControlName="sex" class="field-input">
+          <option value="">Sin especificar</option>
+          <option value="F">Femenino</option>
+          <option value="M">Masculino</option>
+          <option value="X">Otro / No binario</option>
+        </select>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. Contacto -->
+  <section class="mt-6 rounded-2xl border border-line bg-white p-5 sm:p-6">
+    <h2 class="font-semibold text-ink">Contacto</h2>
+    <div class="mt-5 grid gap-5 sm:grid-cols-6">
+      <div class="sm:col-span-3">
+        <label class="field-label" for="mobilePhone">Celular</label>
+        <div class="flex">
+          <span class="inline-flex items-center rounded-l-xl border border-r-0 border-line bg-canvas px-3 text-sm text-muted">+56</span>
+          <input id="mobilePhone" formControlName="mobilePhone" (input)="onPhoneInput()" inputmode="numeric"
+            placeholder="912345678" class="field-input rounded-l-none tabular-nums" [class.is-invalid]="invalid('mobilePhone')" />
+        </div>
+        @if (invalid('mobilePhone')) { <p class="field-error">Debe tener 9 dígitos y empezar con 9.</p> }
+        @else { <p class="field-hint">Lo usaremos para confirmar citas por WhatsApp.</p> }
+      </div>
+
+      <div class="sm:col-span-3">
+        <label class="field-label" for="phone">Teléfono fijo</label>
+        <input id="phone" formControlName="phone" inputmode="tel" class="field-input" />
+      </div>
+
+      <div class="sm:col-span-6">
+        <label class="field-label" for="email">Email</label>
+        <input id="email" type="email" formControlName="email" autocomplete="off" class="field-input" [class.is-invalid]="invalid('email')" />
+        @if (invalid('email')) { <p class="field-error">Revisa el formato del email.</p> }
+      </div>
+
+      <div class="sm:col-span-6">
+        <label class="field-label" for="address">Dirección</label>
+        <input id="address" formControlName="address" autocomplete="off" class="field-input" />
+      </div>
+
+      <div class="sm:col-span-3">
+        <label class="field-label" for="commune">Comuna</label>
+        <input id="commune" formControlName="commune" autocomplete="off" class="field-input" />
+      </div>
+
+      <div class="sm:col-span-3">
+        <label class="field-label" for="city">Ciudad</label>
+        <input id="city" formControlName="city" autocomplete="off" class="field-input" />
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Previsión y otros -->
+  <section class="mt-6 rounded-2xl border border-line bg-white p-5 sm:p-6">
+    <h2 class="font-semibold text-ink">Previsión y otros</h2>
+    <div class="mt-5 grid gap-5 sm:grid-cols-6">
+      <div class="sm:col-span-2">
+        <label class="field-label" for="insurance">Previsión</label>
+        <select id="insurance" formControlName="insurance" class="field-input">
+          <option value="">Sin especificar</option>
+          <option value="fonasa">Fonasa</option>
+          <option value="isapre">Isapre</option>
+          <option value="particular">Particular</option>
+          <option value="otra">Otra</option>
+        </select>
+      </div>
+
+      <div class="sm:col-span-2">
+        <label class="field-label" for="occupation">Ocupación</label>
+        <input id="occupation" formControlName="occupation" class="field-input" />
+      </div>
+
+      <div class="sm:col-span-2">
+        <label class="field-label" for="referralSource">¿Cómo nos conoció?</label>
+        <input id="referralSource" formControlName="referralSource" list="referral-options" class="field-input" />
+        <datalist id="referral-options">
+          <option value="Recomendación"></option>
+          <option value="Instagram"></option>
+          <option value="Facebook"></option>
+          <option value="Google"></option>
+          <option value="Pasó por fuera"></option>
+        </datalist>
+      </div>
+
+      <div class="sm:col-span-6">
+        <label class="field-label" for="notes">Observaciones administrativas</label>
+        <textarea id="notes" formControlName="notes" rows="3"
+          class="field-input h-auto py-2.5" [class.is-invalid]="invalid('notes')"></textarea>
+        <p class="field-hint">No anotes datos clínicos aquí: esos van en la ficha clínica. {{ form.controls.notes.value.length }}/1000</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Apoderado -->
+  <section class="mt-6 rounded-2xl border border-line bg-white p-5 sm:p-6">
+    <div class="flex items-center justify-between gap-4">
+      <div>
+        <h2 class="font-semibold text-ink">Apoderado</h2>
+        @if (isMinor()) { <p class="mt-0.5 text-sm text-secondary">El paciente es menor de edad: agrega los datos de su apoderado.</p> }
+      </div>
+      @if (!isMinor()) {
+        <button type="button" (click)="guardianManual.update((v) => !v)" class="text-sm font-medium text-primary hover:underline">
+          {{ guardianManual() ? 'Quitar' : 'Agregar apoderado' }}
+        </button>
+      }
+    </div>
+
+    @if (showGuardian()) {
+      <div class="mt-5 grid gap-5 sm:grid-cols-6">
+        <div class="sm:col-span-4">
+          <label class="field-label" for="guardianName">Nombre completo</label>
+          <input id="guardianName" formControlName="guardianName" (blur)="capitalize('guardianName')" class="field-input" />
+        </div>
+        <div class="sm:col-span-2">
+          <label class="field-label" for="guardianRelationship">Relación</label>
+          <input id="guardianRelationship" formControlName="guardianRelationship" list="relationship-options" class="field-input" />
+          <datalist id="relationship-options">
+            <option value="Madre"></option><option value="Padre"></option><option value="Tutor legal"></option>
+          </datalist>
+        </div>
+        <div class="sm:col-span-3">
+          <label class="field-label" for="guardianDocument">RUT / Documento</label>
+          <input id="guardianDocument" formControlName="guardianDocument" class="field-input" />
+        </div>
+        <div class="sm:col-span-3">
+          <label class="field-label" for="guardianPhone">Teléfono</label>
+          <input id="guardianPhone" formControlName="guardianPhone" inputmode="tel" class="field-input" />
+        </div>
+      </div>
+    }
+  </section>
+
+  <!-- Barra de acciones fija -->
+  <div class="sticky bottom-4 mt-8 flex items-center justify-end gap-3 rounded-2xl border border-line bg-white/90 p-3 shadow-lg shadow-primary/5 backdrop-blur">
+    <a routerLink="/pacientes" class="inline-flex h-11 items-center rounded-xl border border-line px-5 text-sm font-medium text-ink transition hover:bg-canvas">
+      Cancelar
+    </a>
+    <button type="submit" [disabled]="saving() || !!duplicate()"
+      class="inline-flex h-11 items-center gap-2 rounded-xl bg-primary px-5 text-sm font-medium text-white shadow-sm transition hover:bg-primary-hover disabled:opacity-50">
+      @if (saving()) {
+        <svg class="size-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3" class="opacity-25" />
+          <path d="M22 12a10 10 0 0 1-10 10" stroke="currentColor" stroke-width="3" stroke-linecap="round" />
+        </svg>
+        Guardando…
+      } @else {
+        Guardar paciente
+      }
+    </button>
+  </div>
+</form>
