@@ -2,8 +2,8 @@
  * Aislamiento entre clínicas en auth (base omnisalud_test, fixtures A y B).
  * Correr con: npm run test:e2e:isolated
  *
- * Hoy no existe ninguna ruta que liste o lea datos de clínica más allá de
- * GET /auth/me, así que el aislamiento se prueba sobre login y /auth/me:
+ * El aislamiento de pacientes y sucursales tiene su propio archivo; aquí se prueba
+ * sobre login y /auth/me:
  * - un usuario de A no puede entrar a B (login con clinicId de B, token con cid de B);
  * - /auth/me nunca devuelve datos de B;
  * - el rol y la membresía salen de la BD (auth_membership), no del token.
@@ -23,7 +23,7 @@ import { AppModule } from '../../src/app.module';
 import { configureApp } from '../../src/app.setup';
 import { AllExceptionsFilter } from '../../src/common/all-exceptions.filter';
 import {
-  CLINIC_A, CLINIC_B, USERS, type FixtureUser, type FixtureRole,
+  CLINIC_A, CLINIC_B, MAIN_A, MAIN_B, USERS, type FixtureUser, type FixtureRole,
   restoreFixtureState, setMembershipActive, setMemberRole, setUserActive, withAppQueryKilled,
 } from './fixtures';
 
@@ -61,11 +61,23 @@ function expectNoLeaks(body: unknown) {
   expect(text).not.toMatch(/\bat .+\.(t|j)s:\d+/);
 }
 
-/** Ningún dato de la clínica B (ids, nombre, usuarios) aparece en la respuesta */
+/** Forma exacta de clinic y branches en login y /auth/me con las fixtures recién sembradas */
+const SESSION_A = {
+  clinic: { id: CLINIC_A.id, name: CLINIC_A.name, slug: CLINIC_A.slug, status: 'active', trialEndsAt: null },
+  branches: [{ id: MAIN_A.id, name: MAIN_A.name, isMain: true }],
+};
+const SESSION_B = {
+  clinic: { id: CLINIC_B.id, name: CLINIC_B.name, slug: CLINIC_B.slug, status: 'active', trialEndsAt: null },
+  branches: [{ id: MAIN_B.id, name: MAIN_B.name, isMain: true }],
+};
+
+/** Ningún dato de la clínica B (ids, nombre, slug, sucursal, usuarios) aparece en la respuesta */
 function expectNothingFromB(body: unknown) {
   const text = JSON.stringify(body ?? '');
   expect(text).not.toContain(CLINIC_B.id);
   expect(text).not.toContain(CLINIC_B.name);
+  expect(text).not.toContain(CLINIC_B.slug);
+  expect(text).not.toContain(MAIN_B.id);
   for (const u of [USERS.bAdmin, USERS.bReception]) {
     expect(text).not.toContain(u.id);
     expect(text).not.toContain(u.email);
@@ -116,22 +128,28 @@ describe('Aislamiento (e2e) - login por clínica', () => {
   // 5 logins en total en esta app
   it('admin de A → 200, token con clínica A y rol admin, nada de B', async () => {
     const res = await login(app, USERS.aAdmin).expect(200);
-    expect(res.body.clinic).toEqual({ id: CLINIC_A.id, name: CLINIC_A.name });
-    expect(res.body.role).toBe('admin');
+    expect(res.body).toEqual({
+      accessToken: expect.any(String),
+      user: { id: USERS.aAdmin.id, fullName: USERS.aAdmin.fullName },
+      role: 'admin',
+      ...SESSION_A,
+    });
     expectNothingFromB(res.body);
     expectNoLeaks(res.body);
   });
 
   it('recepción de A → 200 con rol reception', async () => {
     const res = await login(app, USERS.aReception).expect(200);
-    expect(res.body.clinic.id).toBe(CLINIC_A.id);
+    expect(res.body.clinic).toEqual(SESSION_A.clinic);
+    expect(res.body.branches).toEqual(SESSION_A.branches);
     expect(res.body.role).toBe('reception');
     expectNothingFromB(res.body);
   });
 
   it('admin de B → 200 con clínica B', async () => {
     const res = await login(app, USERS.bAdmin).expect(200);
-    expect(res.body.clinic).toEqual({ id: CLINIC_B.id, name: CLINIC_B.name });
+    expect(res.body.clinic).toEqual(SESSION_B.clinic);
+    expect(res.body.branches).toEqual(SESSION_B.branches);
     expect(res.body.role).toBe('admin');
   });
 
@@ -173,6 +191,7 @@ describe('Aislamiento (e2e) - /auth/me con tokens cruzados', () => {
       fullName: USERS.aAdmin.fullName,
       clinicId: CLINIC_A.id,
       role: 'admin',
+      ...SESSION_A,
     });
     expectNothingFromB(res.body);
   });

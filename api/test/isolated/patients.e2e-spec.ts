@@ -10,6 +10,7 @@
  *   levanta su propia app. Todas comparten un logger que guarda lo que la API loguea;
  *   el último describe verifica que no aparezcan datos de pacientes.
  */
+import { randomBytes } from 'node:crypto';
 import { Test } from '@nestjs/testing';
 import { INestApplication, type LoggerService } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -47,9 +48,11 @@ const consoleLines: string[] = [];
 /** Datos de pacientes y búsquedas usados en la suite: no deben aparecer en logs */
 const sensitive = new Set<string>();
 
+/** Solo valores largos: uno corto ("0012") puede aparecer en un log por azar */
+const MIN_SENSITIVE_LENGTH = 8;
 function remember(...values: unknown[]) {
   for (const v of values) {
-    if (typeof v === 'string' && v.length >= 4) sensitive.add(v);
+    if (typeof v === 'string' && v.length >= MIN_SENSITIVE_LENGTH) sensitive.add(v);
   }
 }
 
@@ -94,6 +97,8 @@ function expectNoInternalFields(p: Record<string, unknown>) {
 // ---------------------------------------------------------------------------
 
 const RUN = Date.now().toString(36).toUpperCase().slice(-5);
+/** Corazón + selector de variación: se ve como uno, pero Postgres cuenta 2 caracteres */
+const HEART = String.fromCodePoint(0x2764, 0xfe0f);
 let seq = 0;
 
 /** RUT válido normalizado ("12345678-5") para un cuerpo dado */
@@ -594,6 +599,9 @@ describe('Pacientes (e2e) - paginación y archivados', () => {
     ['page=10001', { page: 10_001 }],
     ['archived=yes', { archived: 'yes' }],
     ['q de 101 caracteres', { q: 'x'.repeat(101) }],
+    ['q con NUL', { q: 'QA\u0000nulo' }],
+    ['q con salto de línea', { q: 'QA\nlínea' }],
+    ['q = 100 corazones (200 caracteres en Postgres)', { q: HEART.repeat(100) }],
     ['parámetro extra clinicId', { clinicId: CLINIC_B.id }],
   ])('%s → 400', async (_n, query) => {
     const res = await list(app(), USERS.aAdmin, query as Record<string, string | number>).expect(400);
@@ -702,6 +710,33 @@ describe('Pacientes (e2e) - validación del body', () => {
     expectNoLeaks(res.body);
   });
 
+  // Textos que son strings válidos en JavaScript pero que Postgres rechaza (OMNI-49):
+  // deben terminar en 400, nunca en 500.
+  it.each([
+    ['firstName con NUL', { firstName: 'QA\u0000nulo' }],
+    ['firstName = 100 corazones (200 caracteres en Postgres)', { firstName: HEART.repeat(100) }],
+    ['lastName con salto de línea', { lastName: 'QA\nlínea' }],
+    ['notes con NUL', { notes: 'Línea 1\nLínea\u0000 2' }],
+    ['notes = 1000 corazones', { notes: HEART.repeat(1000) }],
+    ['documentNumber con NUL', { documentType: 'pasaporte', documentNumber: 'QA\u00001' }],
+  ])('POST y PATCH con %s → 400 y nada cambia', async (_n, over) => {
+    const before = (await get(app(), USERS.aAdmin, existing.id).expect(200)).body;
+    for (const res of [
+      await post(app(), USERS.aAdmin, patientBody(over)),
+      await patch(app(), USERS.aAdmin, existing.id, over),
+    ]) {
+      expectNoLeaks(res.body);
+      expect(res.status).toBe(400);
+    }
+    expect((await get(app(), USERS.aAdmin, existing.id).expect(200)).body).toEqual(before);
+  });
+
+  it('largos máximos en code points y notas de varias líneas → se guardan tal cual', async () => {
+    const over = { firstName: '😀'.repeat(100), lastName: HEART.repeat(50), notes: 'Línea 1\nLínea 2\n\tLínea 3' };
+    const p = await create(app(), USERS.aAdmin, over);
+    expect((await get(app(), USERS.aAdmin, p.id).expect(200)).body).toMatchObject(over);
+  });
+
   it('id que no es UUID en la URL → 400', async () => {
     await get(app(), USERS.aAdmin, 'no-es-uuid').expect(400);
     await patch(app(), USERS.aAdmin, "1' OR '1'='1", { notes: 'x' }).expect(400);
@@ -718,14 +753,109 @@ describe('Pacientes (e2e) - validación del body', () => {
   });
 });
 
+describe('Pacientes (e2e) - PATCH con null', () => {
+  const { app } = useApp();
+  /** Todos los campos opcionales de PatientDetail, con un valor válido */
+  const optionals: Body = {
+    socialName: `Socialqa${RUN}`,
+    birthDate: '1990-05-17',
+    sex: 'F',
+    mobilePhone: '+56987654321',
+    phone: '+56 2 2345 6789',
+    email: `nulos.${RUN.toLowerCase()}@qa.test`,
+    address: `Callenula ${RUN} 123`,
+    commune: 'Comunaqa',
+    city: 'Ciudadqa',
+    occupation: `Oficionulo${RUN}`,
+    insurance: 'fonasa',
+    referralSource: `Origenqa${RUN}`,
+    notes: `Notanula ${RUN}`,
+    guardianName: `Apoderadaqa${RUN}`,
+    guardianDocument: '7654321-6',
+    guardianPhone: '+56 2 9876 5432',
+    guardianRelationship: 'Madreqa',
+  };
+  const allNull: Body = Object.fromEntries(Object.keys(optionals).map((k) => [k, null]));
+  let original: Created;
+
+  beforeEach(async () => {
+    remember(...Object.values(optionals));
+    original = await create(app(), USERS.aAdmin, optionals);
+    expect(original).toMatchObject(optionals); // parten con valor: vaciarlos es un cambio real
+  });
+
+  it('todos los opcionales en null → 200 con el paciente actualizado; GET lo confirma', async () => {
+    await sleep(15);
+    const res = await patch(app(), USERS.aAdmin, original.id, allNull).expect(200);
+    // Solo cambian los opcionales y updatedAt; el resto (documento, nombres, correlativo...) no
+    expect(res.body).toEqual({ ...original, ...allNull, updatedAt: expect.any(String) });
+    expect(Date.parse(res.body.updatedAt)).toBeGreaterThan(Date.parse(original.updatedAt as string));
+    expect((await get(app(), USERS.aAdmin, original.id).expect(200)).body).toEqual(res.body);
+  });
+
+  it.each([
+    ['documentType', { documentType: null }],
+    ['documentNumber', { documentNumber: null }],
+    ['documentType y documentNumber', { documentType: null, documentNumber: null }],
+    ['documentType, con número válido', { documentType: null, documentNumber: 'NULO123' }],
+    ['documentNumber, con tipo válido', { documentType: 'pasaporte', documentNumber: null }],
+    ['firstName', { firstName: null }],
+    ['lastName', { lastName: null }],
+  ])('null en %s → 400 y el paciente no cambia (tampoco los demás campos del body)', async (_n, body) => {
+    const res = await patch(app(), USERS.aAdmin, original.id, { notes: null, ...body }).expect(400);
+    expectNoLeaks(res.body);
+    expect((await get(app(), USERS.aAdmin, original.id).expect(200)).body).toEqual(original);
+  });
+});
+
 describe('Pacientes (e2e) - logs', () => {
+  const { app } = useApp();
+  // Centinelas largos y únicos: si uno aparece en un log es una fuga, no una coincidencia.
+  // 20 caracteres (el máximo de los documentos) y mayúsculas (el documento se normaliza).
+  let n = 0;
+  const hex = randomBytes(2).toString('hex').toUpperCase();
+  const sentinel = () => `ZZ-CENTINELA-${String(++n).padStart(2, '0')}-${hex}`;
+  const sentinelBody = (): Body => ({
+    documentType: 'pasaporte', documentNumber: sentinel(),
+    firstName: sentinel(), lastName: sentinel(), socialName: sentinel(),
+    email: `${sentinel()}@qa.test`,
+    address: sentinel(), commune: sentinel(), city: sentinel(), occupation: sentinel(),
+    referralSource: sentinel(), notes: `${sentinel()}\n${sentinel()}`,
+    guardianName: sentinel(), guardianDocument: sentinel(), guardianRelationship: sentinel(),
+  });
+
+  it('ningún campo de paciente ni búsqueda llega a los logs, en éxito ni en error', async () => {
+    const from = logger.lines.length;
+    const u = USERS.aAdmin;
+    const body = sentinelBody();
+    const created = (await post(app(), u, body).expect(201)).body as Created;
+    expect(created.firstName).toBe(body.firstName); // el centinela sí viajó
+    await post(app(), u, { ...sentinelBody(), documentNumber: body.documentNumber }).expect(409);
+    await post(app(), u, { ...sentinelBody(), firstName: `${sentinel()}\u0000` }).expect(400);
+    await post(app(), u, { ...sentinelBody(), [sentinel()]: sentinel() }).expect(400);
+    await patch(app(), u, created.id, { notes: sentinel() }).expect(200);
+    await patch(app(), u, created.id, { email: sentinel() }).expect(400);
+    await patch(app(), u, USERS.bAdmin.id, { notes: sentinel() }).expect(404);
+    expect((await list(app(), u, { q: body.lastName as string }).expect(200)).body.total).toBe(1);
+    await list(app(), u, { q: `${sentinel()}\u0000` }).expect(400);
+    const server = app().getHttpServer();
+    await request(server).get('/patients').query({ q: sentinel() }).expect(401);
+    await request(server).get('/no-existe').query({ q: sentinel() }).expect(404);
+
+    const lines = logger.lines.slice(from).filter((l) => l.includes(' rid='));
+    expect(lines).toHaveLength(8); // una por cada respuesta de error: la captura funciona
+    expect([...logger.lines, ...consoleLines].join('\n')).not.toMatch(/centinela/i);
+  });
+
   it('la API logueó algo (la captura funciona) y nada de datos de pacientes ni búsquedas', () => {
     const logged = [...logger.lines, ...consoleLines].join('\n');
     // Hubo 4xx en la suite: el filtro global las loguea como warn con la ruta patrón
     expect(logged).toMatch(/PATCH \/patients\/:id 404 rid=/);
     expect(logged).toMatch(/GET \/patients 400 rid=/);
     expect(sensitive.size).toBeGreaterThan(50);
-    const leaked = [...sensitive].filter((s) => logged.includes(s));
+    // Sin los rid: son UUID aleatorios y pueden contener por azar un valor corto ("0012")
+    const withoutRids = logged.replace(/ rid=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, ' rid=');
+    const leaked = [...sensitive].filter((s) => withoutRids.includes(s));
     expect(leaked).toEqual([]);
     expect(logged).not.toMatch(/\?q=|q=%|select |insert |update /i);
   });

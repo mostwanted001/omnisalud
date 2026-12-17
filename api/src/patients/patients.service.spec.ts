@@ -262,6 +262,19 @@ describe('PatientsService', () => {
       expect(render(argsOf('update.where')[0][0] as SQL).params).toEqual([PATIENT_ID, CLINIC_A]);
     });
 
+    it('null en todos los opcionales: los 17 llegan al UPDATE y devuelve el paciente actualizado', async () => {
+      const allNull = {
+        socialName: null, birthDate: null, sex: null, mobilePhone: null, phone: null, email: null,
+        address: null, commune: null, city: null, occupation: null, insurance: null,
+        referralSource: null, notes: null, guardianName: null, guardianDocument: null,
+        guardianPhone: null, guardianRelationship: null,
+      };
+      const updated = { id: PATIENT_ID, firstName: 'Paciente', ...allNull };
+      const { service, argsOf } = build([[updated]]);
+      await expect(service.update(ctxA, PATIENT_ID, allNull)).resolves.toEqual(updated);
+      expect(argsOf('update.set')).toEqual([[allNull]]);
+    });
+
     it('sin campos → 400 sin tocar la BD', async () => {
       const { service, db } = build([]);
       await expect(service.update(ctxA, PATIENT_ID, {})).rejects.toBeInstanceOf(BadRequestException);

@@ -49,6 +49,18 @@ function tamper(token: string, part: 0 | 1 | 2): string {
   return parts.join('.');
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Sucursales de la sesión: cada una con exactamente { id, name, isMain } */
+function expectSessionBranches(list: unknown) {
+  expect(Array.isArray(list)).toBe(true);
+  for (const b of list as unknown[]) {
+    expect(b).toEqual({
+      id: expect.stringMatching(UUID_RE), name: expect.any(String), isMain: expect.any(Boolean),
+    });
+  }
+}
+
 function b64url(obj: object): string {
   return Buffer.from(JSON.stringify(obj)).toString('base64url');
 }
@@ -75,16 +87,33 @@ describe('Auth (e2e) - login y sesión', () => {
   });
 
   describe('POST /auth/login', () => {
-    it('login correcto → 200 con accessToken, user, clinic y role', () => {
+    it('login correcto → 200 con exactamente accessToken, user, clinic, branches y role', () => {
       expect(loginStatus).toBe(200);
       expect(loginBody).toEqual({
         accessToken: expect.any(String),
         user: { id: expect.any(String), fullName: expect.any(String) },
-        clinic: { id: expect.any(String), name: expect.any(String) },
+        clinic: {
+          id: expect.stringMatching(UUID_RE),
+          name: expect.any(String),
+          slug: 'demo',
+          status: 'active',
+          trialEndsAt: null,
+        },
+        branches: expect.any(Array),
         role: 'admin',
       });
+      expectSessionBranches(loginBody.branches);
       expect(token.split('.')).toHaveLength(3);
       expectNoLeaks(loginBody);
+    });
+
+    // Backfill de 0007 y 0009 sobre la clínica que ya existía en dev (o su seed).
+    // Se filtra por isMain: en dev puede haber más sucursales creadas a mano.
+    it("backfill: clínica con slug 'demo', status 'active' y 'Casa matriz' como única principal", () => {
+      expect(loginBody.clinic.slug).toBe('demo');
+      expect(loginBody.clinic.status).toBe('active');
+      const mains = (loginBody.branches as { isMain: boolean }[]).filter((b) => b.isMain);
+      expect(mains).toEqual([{ id: expect.stringMatching(UUID_RE), name: 'Casa matriz', isMain: true }]);
     });
 
     it('el JWT es HS256 y su payload solo trae sub, cid, role, iat, exp', () => {
@@ -154,7 +183,7 @@ describe('Auth (e2e) - login y sesión', () => {
       await request(app.getHttpServer()).get('/auth/me').expect(401);
     });
 
-    it('con token válido → 200 con exactamente { id, email, fullName, clinicId, role }', async () => {
+    it('con token válido → 200 con exactamente { id, email, fullName, clinicId, role, clinic, branches }', async () => {
       expect(token).toBeDefined();
       const res = await request(app.getHttpServer())
         .get('/auth/me')
@@ -166,9 +195,16 @@ describe('Auth (e2e) - login y sesión', () => {
         fullName: loginBody.user.fullName,
         clinicId: loginBody.clinic.id,
         role: 'admin',
+        // Misma clínica y sucursales que el login (cuya forma exacta ya se verificó)
+        clinic: loginBody.clinic,
+        branches: loginBody.branches,
       });
       // Ningún campo interno (hash, flags, timestamps, etc.)
-      expect(Object.keys(res.body).sort()).toEqual(['clinicId', 'email', 'fullName', 'id', 'role']);
+      expect(Object.keys(res.body).sort()).toEqual([
+        'branches', 'clinic', 'clinicId', 'email', 'fullName', 'id', 'role',
+      ]);
+      expect(Object.keys(res.body.clinic).sort()).toEqual(['id', 'name', 'slug', 'status', 'trialEndsAt']);
+      expectSessionBranches(res.body.branches);
       expect(res.body).not.toHaveProperty('passwordHash');
       expect(res.body).not.toHaveProperty('password_hash');
       expect(res.body).not.toHaveProperty('isActive');

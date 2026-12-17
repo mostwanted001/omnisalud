@@ -4,8 +4,10 @@
  * - Se crean y limpian con la conexión del DUEÑO, directa a Postgres. Nunca a
  *   través de omnisalud_app: las pruebas en sí van siempre por la API (supertest).
  * - Idempotentes: seedFixtures() hace upsert por UUID fijo y deja todo en su
- *   estado inicial (membresías activas, roles originales).
- * - cleanupFixtures() borra SOLO filas de las fixtures, filtrando por UUID fijo.
+ *   estado inicial (clínicas active sin trial, membresías activas, roles originales,
+ *   Casa matriz en A y en B con todos sus miembros asignados solo a ella).
+ * - cleanupFixtures() borra SOLO filas de las fixtures, filtrando por UUID fijo, y
+ *   falla si queda alguna.
  * - Antes de tocar nada verifican: api/.env.test válido, APP_ENV=test, y que la
  *   conexión real esté en omnisalud_test como omnisalud_owner.
  *
@@ -17,8 +19,22 @@ import { loadTestEnv, TEST_DB_NAME } from './test-env';
 
 export type FixtureRole = 'admin' | 'dentist' | 'assistant' | 'reception';
 
-export const CLINIC_A = { id: 'c11a0000-0000-4000-8000-00000000000a', name: 'QA Clínica A' } as const;
-export const CLINIC_B = { id: 'c11b0000-0000-4000-8000-00000000000b', name: 'QA Clínica B' } as const;
+export const CLINIC_A = {
+  id: 'c11a0000-0000-4000-8000-00000000000a', name: 'QA Clínica A', slug: 'qa-clinica-a',
+} as const;
+export const CLINIC_B = {
+  id: 'c11b0000-0000-4000-8000-00000000000b', name: 'QA Clínica B', slug: 'qa-clinica-b',
+} as const;
+
+/** Sucursal principal de cada clínica. Todos sus miembros parten asignados solo a ella. */
+export const MAIN_A = {
+  id: 'ba5a0000-0000-4000-8000-00000000000a', clinicId: CLINIC_A.id, name: 'Casa matriz',
+} as const;
+export const MAIN_B = {
+  id: 'ba5b0000-0000-4000-8000-00000000000b', clinicId: CLINIC_B.id, name: 'Casa matriz',
+} as const;
+
+export type FixtureClinicStatus = 'trial' | 'active' | 'past_due' | 'suspended' | 'cancelled';
 
 export interface FixtureUser {
   id: string;
@@ -139,7 +155,31 @@ async function withOwner<T>(fn: (c: Client) => Promise<T>): Promise<T> {
   }
 }
 
-/** Crea o restablece clínicas A y B y sus usuarios. Idempotente. */
+/**
+ * Crea o restablece la Casa matriz de A y de B y deja a cada usuario de las fixtures
+ * asignado solo a la de su clínica. No toca otras sucursales creadas por los tests
+ * (esas las borra cleanupFixtures).
+ */
+async function resetBranches(c: Client): Promise<void> {
+  for (const b of [MAIN_A, MAIN_B]) {
+    await c.query(
+      `INSERT INTO branches (id, clinic_id, name, is_main) VALUES ($1, $2, $3, true)
+       ON CONFLICT (id) DO UPDATE SET
+         name = EXCLUDED.name, address = NULL, commune = NULL, city = NULL, phone = NULL,
+         is_main = true, is_active = true`,
+      [b.id, b.clinicId, b.name],
+    );
+  }
+  await c.query(`DELETE FROM member_branches WHERE clinic_id = ANY($1::uuid[])`, [CLINIC_IDS]);
+  for (const u of USER_LIST) {
+    await c.query(
+      `INSERT INTO member_branches (clinic_id, user_id, branch_id) VALUES ($1, $2, $3)`,
+      [u.clinicId, u.id, u.clinicId === CLINIC_A.id ? MAIN_A.id : MAIN_B.id],
+    );
+  }
+}
+
+/** Crea o restablece clínicas A y B, sus usuarios, sucursales y asignaciones. Idempotente. */
 export async function seedFixtures(): Promise<void> {
   // Hashes fuera de la transacción (argon2 es lento a propósito)
   const hashes = new Map<string, string>();
@@ -150,9 +190,11 @@ export async function seedFixtures(): Promise<void> {
   await withOwner(async (c) => {
     for (const clinic of [CLINIC_A, CLINIC_B]) {
       await c.query(
-        `INSERT INTO clinics (id, name) VALUES ($1, $2)
-         ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name`,
-        [clinic.id, clinic.name],
+        `INSERT INTO clinics (id, name, slug, status) VALUES ($1, $2, $3, 'active')
+         ON CONFLICT (id) DO UPDATE SET
+           name = EXCLUDED.name, slug = EXCLUDED.slug, status = EXCLUDED.status,
+           trial_ends_at = NULL`,
+        [clinic.id, clinic.name, clinic.slug],
       );
     }
     for (const u of USER_LIST) {
@@ -171,15 +213,20 @@ export async function seedFixtures(): Promise<void> {
         [u.clinicId, u.id, u.role],
       );
     }
+    await resetBranches(c);
   });
 }
 
 /**
- * Deja usuarios y membresías de las fixtures en su estado inicial (activos, rol
- * original) sin recalcular hashes. Para afterEach/afterAll de tests que mutan.
+ * Deja clínicas, usuarios, membresías, Casa matriz y asignaciones de las fixtures en
+ * su estado inicial sin recalcular hashes. Para afterEach/afterAll de tests que mutan.
  */
 export async function restoreFixtureState(): Promise<void> {
   await withOwner(async (c) => {
+    await c.query(
+      `UPDATE clinics SET status = 'active', trial_ends_at = NULL WHERE id = ANY($1::uuid[])`,
+      [CLINIC_IDS],
+    );
     await c.query(`UPDATE users SET is_active = true WHERE id = ANY($1::uuid[])`, [USER_IDS]);
     for (const u of USER_LIST) {
       await c.query(
@@ -188,6 +235,59 @@ export async function restoreFixtureState(): Promise<void> {
         [u.clinicId, u.id, u.role],
       );
     }
+    await resetBranches(c);
+  });
+}
+
+/**
+ * Borra las sucursales de A y B creadas por los tests (todas menos las Casa matriz) y
+ * sus asignaciones, para que un bloque de tests no altere lo que ve el siguiente.
+ */
+export async function deleteTestBranches(): Promise<void> {
+  await withOwner(async (c) => {
+    const params = [CLINIC_IDS, [MAIN_A.id, MAIN_B.id]];
+    await c.query(
+      `DELETE FROM member_branches WHERE clinic_id = ANY($1::uuid[]) AND branch_id <> ALL($2::uuid[])`, params,
+    );
+    await c.query(
+      `DELETE FROM branches WHERE clinic_id = ANY($1::uuid[]) AND id <> ALL($2::uuid[])`, params,
+    );
+  });
+}
+
+/** Cambia el estado comercial de una clínica de las fixtures (la app no tiene permiso) */
+export async function setClinicStatus(
+  clinicId: string, status: FixtureClinicStatus, trialEndsAt: Date | null = null,
+): Promise<void> {
+  if (!CLINIC_IDS.some((id) => id === clinicId)) {
+    throw new Error('[fixtures] solo se pueden modificar clínicas de las fixtures');
+  }
+  await withOwner(async (c) => {
+    const r = await c.query(
+      `UPDATE clinics SET status = $2, trial_ends_at = $3 WHERE id = $1`,
+      [clinicId, status, trialEndsAt],
+    );
+    if (r.rowCount !== 1) throw new Error('[fixtures] clínica no encontrada');
+  });
+}
+
+/** Solo lectura: filas completas de las sucursales de una clínica, para comparar antes/después */
+export async function readBranchRows(clinicId: string): Promise<Record<string, unknown>[]> {
+  return withOwner(async (c) => {
+    const r = await c.query<Record<string, unknown>>(
+      `SELECT * FROM branches WHERE clinic_id = $1 ORDER BY id`, [clinicId],
+    );
+    return r.rows;
+  });
+}
+
+/** Solo lectura: ids de sucursales asignadas a un usuario (archivadas incluidas), ordenados */
+export async function readAssignments(userId: string): Promise<string[]> {
+  return withOwner(async (c) => {
+    const r = await c.query<{ branch_id: string }>(
+      `SELECT branch_id FROM member_branches WHERE user_id = $1 ORDER BY branch_id`, [userId],
+    );
+    return r.rows.map((x) => x.branch_id);
   });
 }
 
@@ -269,34 +369,48 @@ export async function withAppQueryKilled<T>(
  * Borra solo filas de las fixtures, por UUID fijo, en orden de dependencias:
  * 1. pacientes de las clínicas A/B (los crean los tests vía API). Van primero por
  *    sus FKs a clinics, users y la compuesta (clinic_id, created_by) → clinic_members;
- * 2. membresías de las clínicas A/B o de los usuarios fixture;
- * 3. usuarios y clínicas.
+ * 2. asignaciones a sucursales (FKs a clinic_members y a branches) y luego sucursales,
+ *    incluidas las que crean los tests vía API;
+ * 3. membresías de las clínicas A/B o de los usuarios fixture;
+ * 4. usuarios y clínicas.
  * Si en el futuro hay más tablas con FK a clinics/users, agregar aquí su limpieza
  * (siempre filtrando por clinic_id IN (A, B)) antes de borrar membresías y clínicas.
  *
- * DEPENDENCIA: patients tiene FORCE ROW LEVEL SECURITY y sus políticas son solo
- * TO omnisalud_app, así que un dueño NO superusuario no vería ni borraría ninguna
- * fila (el DELETE afectaría 0 filas sin error y luego fallaría la FK al borrar
- * membresías). Hoy funciona porque omnisalud_owner es superusuario en dev y los
- * superusuarios ignoran RLS. Plan futuro (I-3, no implementado): un rol de limpieza
- * con BYPASSRLS solo en omnisalud_test. Por eso se verifica el conteo abajo.
+ * DEPENDENCIA: patients, branches y member_branches tienen FORCE ROW LEVEL SECURITY y
+ * sus políticas son solo TO omnisalud_app, así que un dueño NO superusuario no vería ni
+ * borraría ninguna fila (el DELETE afectaría 0 filas sin error y luego fallaría la FK al
+ * borrar membresías o clínicas). Hoy funciona porque omnisalud_owner es superusuario en
+ * dev y los superusuarios ignoran RLS. Plan futuro (I-3, no implementado): un rol de
+ * limpieza con BYPASSRLS solo en omnisalud_test. Por eso, tras borrar, se cuenta en cada
+ * tabla y cualquier resto es un error (que además revierte toda la limpieza). Un rol
+ * sujeto a RLS contaría 0 aunque hubiera filas: en ese caso fallan las FKs.
  */
 export async function cleanupFixtures(): Promise<void> {
   await withOwner(async (c) => {
-    await c.query(`DELETE FROM patients WHERE clinic_id = ANY($1::uuid[])`, [CLINIC_IDS]);
-    const left = await c.query<{ n: number }>(
-      `SELECT count(*)::int AS n FROM patients WHERE clinic_id = ANY($1::uuid[])`,
-      [CLINIC_IDS],
-    );
-    if (left.rows[0].n !== 0) {
-      throw new Error('[fixtures] quedaron pacientes de A/B: el rol de limpieza no salta RLS (ver I-3)');
+    const ofClinic = { where: 'clinic_id = ANY($1::uuid[])', params: [CLINIC_IDS] };
+    const ofClinicOrUser = {
+      where: '(clinic_id = ANY($1::uuid[]) OR user_id = ANY($2::uuid[]))',
+      params: [CLINIC_IDS, USER_IDS],
+    };
+    // En orden de dependencias. Nombres de tabla y condiciones: constantes de este archivo.
+    const steps = [
+      { table: 'patients', ...ofClinic },
+      { table: 'member_branches', ...ofClinicOrUser },
+      { table: 'branches', ...ofClinic },
+      { table: 'clinic_members', ...ofClinicOrUser },
+      { table: 'users', where: 'id = ANY($1::uuid[])', params: [USER_IDS] },
+      { table: 'clinics', where: 'id = ANY($1::uuid[])', params: [CLINIC_IDS] },
+    ];
+    for (const s of steps) {
+      await c.query(`DELETE FROM ${s.table} WHERE ${s.where}`, s.params);
     }
-    await c.query(
-      `DELETE FROM clinic_members
-       WHERE clinic_id = ANY($1::uuid[]) OR user_id = ANY($2::uuid[])`,
-      [CLINIC_IDS, USER_IDS],
-    );
-    await c.query(`DELETE FROM users WHERE id = ANY($1::uuid[])`, [USER_IDS]);
-    await c.query(`DELETE FROM clinics WHERE id = ANY($1::uuid[])`, [CLINIC_IDS]);
+    for (const s of steps) {
+      const left = await c.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM ${s.table} WHERE ${s.where}`, s.params,
+      );
+      if (left.rows[0].n !== 0) {
+        throw new Error(`[fixtures] quedaron filas de las fixtures en ${s.table} (ver I-3)`);
+      }
+    }
   });
 }

@@ -1,5 +1,6 @@
 // Validación de DTOs con el MISMO ValidationPipe global de la app. Datos inventados.
 import { BadRequestException, type ArgumentMetadata } from '@nestjs/common';
+import { PATIENT_LIMITS } from '../../../../shared/src/patients';
 import { createValidationPipe } from '../../app.setup';
 import { CreatePatientDto } from './create-patient.dto';
 import { ListPatientsQueryDto } from './list-patients-query.dto';
@@ -12,6 +13,9 @@ const query: ArgumentMetadata = { type: 'query', metatype: ListPatientsQueryDto 
 const createDto = (v: object) => pipe.transform(v, body(CreatePatientDto)) as Promise<CreatePatientDto>;
 const updateDto = (v: object) => pipe.transform(v, body(UpdatePatientDto)) as Promise<UpdatePatientDto>;
 const listQuery = (v: object) => pipe.transform(v, query) as Promise<ListPatientsQueryDto>;
+
+/** Corazón + selector de variación: se ve como uno, pero son 2 code points */
+const HEART = String.fromCodePoint(0x2764, 0xfe0f);
 
 const valid = {
   documentType: 'rut',
@@ -83,6 +87,31 @@ describe('UpdatePatientDto', () => {
     expect(dto.firstName).toBeUndefined();
   });
 
+  const OPTIONALS = [
+    'socialName', 'birthDate', 'sex', 'mobilePhone', 'phone', 'email', 'address', 'commune',
+    'city', 'occupation', 'insurance', 'referralSource', 'notes', 'guardianName',
+    'guardianDocument', 'guardianPhone', 'guardianRelationship',
+  ];
+
+  it.each(OPTIONALS)('%s: null se acepta y llega como null', async (key) => {
+    const dto = await updateDto({ [key]: null });
+    expect((dto as Record<string, unknown>)[key]).toBeNull();
+  });
+
+  it('todos los opcionales en null a la vez', async () => {
+    const allNull = Object.fromEntries(OPTIONALS.map((k) => [k, null]));
+    await expect(updateDto(allNull)).resolves.toMatchObject(allNull);
+  });
+
+  it.each([
+    ['firstName', { firstName: null }],
+    ['lastName', { lastName: null }],
+    ['documentType', { documentType: null, documentNumber: '12345678-5' }],
+    ['documentNumber', { documentType: 'rut', documentNumber: null }],
+  ])('%s es obligatorio: null → 400', async (_key, v) => {
+    await expect(updateDto(v)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
   it('documento: tipo y número juntos, con la misma validación', async () => {
     const dto = await updateDto({ documentType: 'rut', documentNumber: '10.000.013-k' });
     expect(dto.documentNumber).toBe('10000013-K');
@@ -100,6 +129,51 @@ describe('UpdatePatientDto', () => {
     ['clinicId', { clinicId: '22222222-2222-4222-8222-222222222222' }],
   ])('400: %s', async (_label, v) => {
     await expect(updateDto(v)).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe.each([
+  ['CreatePatientDto', (v: object) => createDto({ ...valid, ...v })],
+  ['UpdatePatientDto', updateDto],
+] as [string, (v: object) => Promise<object>][])('%s: textos (OMNI-49)', (_name, parse) => {
+  const FREE_TEXT = [
+    'firstName', 'lastName', 'socialName', 'address', 'commune', 'city', 'occupation',
+    'referralSource', 'notes', 'guardianName', 'guardianDocument', 'guardianRelationship',
+  ] as const;
+
+  it.each([
+    ...FREE_TEXT.map((k) => [k, { [k]: 'QA\u0000nulo' }]),
+    ['email', { email: 'qa\u0000@qa.test' }],
+    ['phone', { phone: '22\u0000345678' }],
+    ['guardianPhone', { guardianPhone: '22\u0000345678' }],
+    ['mobilePhone', { mobilePhone: '+569\u000012345678' }],
+    ['birthDate', { birthDate: '1990-05-17\u0000' }],
+    ['documentNumber', { documentType: 'pasaporte', documentNumber: 'AB\u0000123' }],
+  ] as [string, object][])('%s con \\u0000 → 400', async (_key, v) => {
+    await expect(parse(v)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it.each([
+    ['firstName', { firstName: 'Ana\nMaría' }],
+    ['address', { address: 'Calle\t1' }],
+    // Los normalizadores quitan espacios: el salto de línea no debe colarse por ahí
+    ['documentNumber', { documentType: 'pasaporte', documentNumber: 'AB\n123' }],
+    ['mobilePhone', { mobilePhone: '9 1234\n5678' }],
+  ])('%s con salto de línea o tabulación → 400', async (_key, v) => {
+    await expect(parse(v)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('notes admite varias líneas', async () => {
+    const notes = 'Línea 1\nLínea 2\r\n\tLínea 3';
+    await expect(parse({ notes })).resolves.toMatchObject({ notes });
+  });
+
+  it.each(FREE_TEXT)('%s: el máximo se cuenta en code points', async (key) => {
+    const max = PATIENT_LIMITS[key];
+    const exact = '😀'.repeat(max);
+    await expect(parse({ [key]: exact })).resolves.toMatchObject({ [key]: exact });
+    await expect(parse({ [key]: `${exact}a` })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(parse({ [key]: HEART.repeat(max) })).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 
@@ -123,6 +197,9 @@ describe('ListPatientsQueryDto', () => {
     ['page texto', { page: 'abc' }],
     ['archived distinto de true/false', { archived: 'yes' }],
     ['q de 101 caracteres', { q: 'a'.repeat(101) }],
+    ['q con \\u0000', { q: 'pé\u0000rez' }],
+    ['q con salto de línea', { q: 'pérez\nsoto' }],
+    ['q de 100 corazones (200 code points)', { q: HEART.repeat(100) }],
     ['q repetido (array)', { q: ['a', 'b'] }],
     ['parámetro desconocido', { clinicId: 'x' }],
   ])('400: %s', async (_label, v) => {

@@ -28,6 +28,8 @@ const A_RECEP = 'a0a00000-0000-4000-8000-000000000002';
 const B_ADMIN = 'b0b00000-0000-4000-8000-000000000001';
 const B_RECEP = 'b0b00000-0000-4000-8000-000000000002';
 const NEW_CLINIC = 'c11c0000-0000-4000-8000-0000000000cc';
+const A_MAIN = 'ba5a0000-0000-4000-8000-00000000000a';
+const B_MAIN = 'ba5b0000-0000-4000-8000-00000000000b';
 
 const results = [];
 
@@ -62,6 +64,12 @@ async function check(c, name, ctx, sql, params, expect) {
 
   const zero = (o) => o.ok && Number(o.rows[0].n) === 0;
   const denied = (o) => !o.ok && o.code === '42501';
+  // 42501 tiene tres motivos; donde importa cuál, se exige el mensaje de Postgres
+  const noPermission = (o) => denied(o) && o.msg.startsWith('permission denied for table ');
+  const rlsViolation = (o) => denied(o) && o.msg.startsWith('new row violates row-level security policy');
+  const notOwner = (o) => denied(o) && o.msg.startsWith('must be owner of table ');
+  const code = (c5) => (o) => !o.ok && o.code === c5;
+  const oneRow = (o) => o.ok && o.rowCount === 1;
   const noRows = (o) => o.ok && o.rowCount === 0;
   const ctxA = { clinic: A, user: A_ADMIN };
 
@@ -83,8 +91,13 @@ async function check(c, name, ctx, sql, params, expect) {
   // INSERT con clinic_id de B
   await check(c, 'A: INSERT clinic_members (clinic_id = B) → RLS 42501', ctxA,
     `INSERT INTO clinic_members (clinic_id, user_id, role) VALUES ($1, $2, 'admin')`, [B, A_ADMIN], denied);
-  await check(c, 'A: INSERT clinics (id ≠ A) → RLS 42501', ctxA,
-    `INSERT INTO clinics (id, name) VALUES ($1, 'QA intrusa')`, [NEW_CLINIC], denied);
+  // Desde 0007 la app no tiene INSERT en clinics: se rechaza por permiso, antes que por RLS
+  await check(c, 'A: INSERT clinics (id ≠ A) → 42501 por falta de permiso', ctxA,
+    `INSERT INTO clinics (id, name, slug) VALUES ($1, 'QA intrusa', 'qa-intrusa')`, [NEW_CLINIC], noPermission);
+  // Con app.clinic_id = id nuevo, la fila SÍ cumple la política: solo el REVOKE la detiene
+  await check(c, 'INSERT clinics con app.clinic_id = id nuevo (RLS lo dejaría pasar) → 42501 por falta de permiso',
+    { clinic: NEW_CLINIC, user: A_ADMIN },
+    `INSERT INTO clinics (id, name, slug, status) VALUES ($1, 'QA intrusa', 'qa-intrusa', 'active')`, [NEW_CLINIC], noPermission);
 
   // UPDATE sobre B o hacia B
   await check(c, 'A: UPDATE clinic_members de B → 0 filas', ctxA,
@@ -93,8 +106,18 @@ async function check(c, name, ctx, sql, params, expect) {
     `UPDATE clinics SET name = 'QA hackeada' WHERE id = $1`, [B], noRows);
   await check(c, 'A: UPDATE clinic_members SET clinic_id = B (mover fila de A a B) → RLS 42501', ctxA,
     `UPDATE clinic_members SET clinic_id = $1 WHERE clinic_id = $2 AND user_id = $3`, [B, A, A_RECEP], denied);
-  await check(c, 'A: UPDATE clinics SET id = B → 42501', ctxA,
-    `UPDATE clinics SET id = $1 WHERE id = $2`, [B, A], denied);
+  // Columnas de clinics sin GRANT UPDATE (0007): identidad y estado comercial del tenant
+  await check(c, 'A: UPDATE clinics SET id = B → 42501 por falta de permiso', ctxA,
+    `UPDATE clinics SET id = $1 WHERE id = $2`, [B, A], noPermission);
+  for (const [col, value] of [
+    ['slug', `'qa-otro-slug'`], ['status', `'active'`],
+    ['trial_ends_at', `now() + interval '10 years'`], ['created_at', 'now()'],
+  ]) {
+    await check(c, `A: UPDATE clinics SET ${col} de la propia → 42501 por falta de permiso`, ctxA,
+      `UPDATE clinics SET ${col} = ${value} WHERE id = $1`, [A], noPermission);
+  }
+  await check(c, 'A: UPDATE clinics SET name de la propia → 1 fila (control)', ctxA,
+    `UPDATE clinics SET name = 'QA renombrada' WHERE id = $1`, [A], oneRow);
   await check(c, 'A: UPDATE users.full_name de un usuario de B → 0 filas', ctxA,
     `UPDATE users SET full_name = 'QA hack' WHERE id = $1`, [B_ADMIN], noRows);
   await check(c, 'A: UPDATE users.full_name de otro usuario de A → 0 filas (solo el propio)', ctxA,
@@ -183,6 +206,83 @@ async function check(c, name, ctx, sql, params, expect) {
       ...insert(A, A_ADMIN, 'pasaporte', 'RLSAB123'), (o) => o.ok && o.rowCount === 1);
     await check(c, 'patients: ALTER TABLE NO FORCE ROW LEVEL SECURITY → 42501 (no es dueño)', null,
       `ALTER TABLE patients NO FORCE ROW LEVEL SECURITY`, [], denied);
+  }
+
+  // ---------------------------------------------------------------------------
+  // branches (FORCE RLS, UPDATE por columnas, sin DELETE/TRUNCATE) y
+  // member_branches (FORCE RLS, sin UPDATE/TRUNCATE, con DELETE)
+  // Precondición: la Casa matriz y las asignaciones de las fixtures existen en A y en B,
+  // vistas cada una con su propio contexto; si no, los casos sobre B serían vacíos.
+  // ---------------------------------------------------------------------------
+  async function seen(ctx, main, member) {
+    await c.query('BEGIN');
+    try {
+      await c.query(`SELECT set_config('app.clinic_id', $1, true), set_config('app.user_id', $2, true)`, [ctx.clinic, ctx.user]);
+      const b = await c.query('SELECT 1 FROM branches WHERE id = $1 AND is_main AND is_active', [main]);
+      const m = await c.query('SELECT 1 FROM member_branches WHERE user_id = $1 AND branch_id = $2', [member, main]);
+      return b.rowCount === 1 && m.rowCount === 1;
+    } finally {
+      await c.query('ROLLBACK');
+    }
+  }
+  const okA = await seen(ctxA, A_MAIN, A_RECEP);
+  const okB = await seen(ctxB, B_MAIN, B_RECEP);
+  results.push({ pass: okA && okB, name: 'branches: precondición, hay sucursal principal y asignación en A y en B (vistas con su propio contexto)', outcome: `A=${okA ? 'sí' : 'no'} B=${okB ? 'sí' : 'no'}` });
+
+  if (okA && okB) {
+    for (const t of ['branches', 'member_branches']) {
+      await check(c, `${t} sin contexto: count(*) → 0`, null, `SELECT count(*) n FROM ${t}`, [], zero);
+      await check(c, `${t} A: SELECT de B (por clinic_id) → 0`, ctxA, `SELECT count(*) n FROM ${t} WHERE clinic_id = $1`, [B], zero);
+      await check(c, `${t} A: solo se ven filas de A (control)`, ctxA, `SELECT DISTINCT clinic_id FROM ${t}`, [],
+        (o) => oneRow(o) && o.rows[0].clinic_id === A);
+      await check(c, `${t}: RLS activado y forzado en el catálogo`, null,
+        `SELECT relrowsecurity AND relforcerowsecurity AS ok FROM pg_class WHERE oid = $1::regclass`, [`public.${t}`],
+        (o) => oneRow(o) && o.rows[0].ok === true);
+      await check(c, `${t}: ALTER TABLE NO FORCE ROW LEVEL SECURITY → 42501 (no es dueño)`, null,
+        `ALTER TABLE ${t} NO FORCE ROW LEVEL SECURITY`, [], notOwner);
+      await check(c, `${t}: ALTER TABLE DISABLE ROW LEVEL SECURITY → 42501 (no es dueño)`, null,
+        `ALTER TABLE ${t} DISABLE ROW LEVEL SECURITY`, [], notOwner);
+      await check(c, `${t}: TRUNCATE → 42501`, ctxA, `TRUNCATE ${t} CASCADE`, [], noPermission);
+    }
+
+    // branches
+    await check(c, 'branches A: SELECT de la principal de B (por id) → 0', ctxA, `SELECT count(*) n FROM branches WHERE id = $1`, [B_MAIN], zero);
+    await check(c, 'branches A: INSERT con clinic_id = B → RLS 42501', ctxA,
+      `INSERT INTO branches (clinic_id, name) VALUES ($1, 'QA intrusa')`, [B], rlsViolation);
+    await check(c, 'branches A: INSERT propio → 1 fila (control, dentro del ROLLBACK)', ctxA,
+      `INSERT INTO branches (clinic_id, name) VALUES ($1, 'QA propia')`, [A], oneRow);
+    await check(c, 'branches A: INSERT de una segunda principal → 23505', ctxA,
+      `INSERT INTO branches (clinic_id, name, is_main) VALUES ($1, 'QA principal 2', true)`, [A], code('23505'));
+    await check(c, 'branches A: UPDATE name de B → 0 filas', ctxA,
+      `UPDATE branches SET name = 'QA hackeada' WHERE id = $1`, [B_MAIN], noRows);
+    await check(c, 'branches A: UPDATE is_active de B (archivar) → 0 filas', ctxA,
+      `UPDATE branches SET is_active = false WHERE clinic_id = $1`, [B], noRows);
+    for (const [col, value] of [
+      ['id', 'gen_random_uuid()'], ['clinic_id', `'${B}'`], ['is_main', 'false'],
+      ['created_at', 'now()'], ['updated_at', 'now()'],
+    ]) {
+      await check(c, `branches A: UPDATE SET ${col} de la propia → 42501 por falta de permiso`, ctxA,
+        `UPDATE branches SET ${col} = ${value} WHERE id = $1`, [A_MAIN], noPermission);
+    }
+    await check(c, 'branches A: UPDATE name de la propia → 1 fila (control)', ctxA,
+      `UPDATE branches SET name = 'QA renombrada' WHERE id = $1`, [A_MAIN], oneRow);
+    await check(c, 'branches A: archivar la principal → 23514', ctxA,
+      `UPDATE branches SET is_active = false WHERE id = $1`, [A_MAIN], code('23514'));
+    await check(c, 'branches A: DELETE de la propia → 42501', ctxA, `DELETE FROM branches WHERE id = $1`, [A_MAIN], noPermission);
+    await check(c, 'branches A: DELETE de B → 42501', ctxA, `DELETE FROM branches WHERE id = $1`, [B_MAIN], noPermission);
+
+    // member_branches
+    const assign = `INSERT INTO member_branches (clinic_id, user_id, branch_id) VALUES ($1, $2, $3)`;
+    await check(c, 'member_branches A: INSERT con clinic_id = B → RLS 42501', ctxA, assign, [B, B_ADMIN, B_MAIN], rlsViolation);
+    await check(c, 'member_branches A: sucursal de B a un miembro de A → 23503 (FK compuesta)', ctxA, assign, [A, A_RECEP, B_MAIN], code('23503'));
+    await check(c, 'member_branches A: miembro de B en una sucursal de A → 23503 (FK compuesta)', ctxA, assign, [A, B_RECEP, A_MAIN], code('23503'));
+    await check(c, 'member_branches A: UPDATE de la propia → 42501', ctxA,
+      `UPDATE member_branches SET user_id = $1 WHERE user_id = $2`, [A_ADMIN, A_RECEP], noPermission);
+    await check(c, 'member_branches A: DELETE de la propia → 1 fila (permitido, dentro del ROLLBACK)', ctxA,
+      `DELETE FROM member_branches WHERE user_id = $1 AND branch_id = $2`, [A_RECEP, A_MAIN], oneRow);
+    await check(c, 'member_branches A: DELETE de B → 0 filas', ctxA,
+      `DELETE FROM member_branches WHERE clinic_id = $1`, [B], noRows);
+    await check(c, 'member_branches sin contexto: DELETE de todo → 0 filas', null, `DELETE FROM member_branches`, [], noRows);
   }
 
   await c.end();
