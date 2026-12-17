@@ -1,0 +1,1077 @@
+{
+  "id": "e42a92cd-2359-4d13-be03-c58741a368b6",
+  "prevId": "47c89be0-36c0-4010-bb3d-32f50095d0a7",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.branches": {
+      "name": "branches",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "clinic_id": {
+          "name": "clinic_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "commune": {
+          "name": "commune",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "city": {
+          "name": "city",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "phone": {
+          "name": "phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_main": {
+          "name": "is_main",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "branches_principal_unica": {
+          "name": "branches_principal_unica",
+          "columns": [
+            {
+              "expression": "clinic_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "where": "\"branches\".\"is_main\"",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "branches_clinic_id_clinics_id_fk": {
+          "name": "branches_clinic_id_clinics_id_fk",
+          "tableFrom": "branches",
+          "columnsFrom": [
+            "clinic_id"
+          ],
+          "tableTo": "clinics",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "branches_clinica_id_unico": {
+          "name": "branches_clinica_id_unico",
+          "columns": [
+            "clinic_id",
+            "id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {
+        "branches_ver": {
+          "name": "branches_ver",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "omnisalud_app"
+          ],
+          "using": "\"branches\".\"clinic_id\" = app_clinic_id()"
+        },
+        "branches_crear": {
+          "name": "branches_crear",
+          "as": "PERMISSIVE",
+          "for": "INSERT",
+          "to": [
+            "omnisalud_app"
+          ],
+          "withCheck": "\"branches\".\"clinic_id\" = app_clinic_id()"
+        },
+        "branches_editar": {
+          "name": "branches_editar",
+          "as": "PERMISSIVE",
+          "for": "UPDATE",
+          "to": [
+            "omnisalud_app"
+          ],
+          "using": "\"branches\".\"clinic_id\" = app_clinic_id()",
+          "withCheck": "\"branches\".\"clinic_id\" = app_clinic_id()"
+        }
+      },
+      "checkConstraints": {
+        "branches_principal_activa": {
+          "name": "branches_principal_activa",
+          "value": "NOT \"branches\".\"is_main\" OR \"branches\".\"is_active\""
+        },
+        "branches_name_largo": {
+          "name": "branches_name_largo",
+          "value": "char_length(\"branches\".\"name\") BETWEEN 1 AND 100"
+        },
+        "branches_address_largo": {
+          "name": "branches_address_largo",
+          "value": "char_length(\"branches\".\"address\") <= 200"
+        },
+        "branches_commune_largo": {
+          "name": "branches_commune_largo",
+          "value": "char_length(\"branches\".\"commune\") <= 100"
+        },
+        "branches_city_largo": {
+          "name": "branches_city_largo",
+          "value": "char_length(\"branches\".\"city\") <= 100"
+        },
+        "branches_phone_largo": {
+          "name": "branches_phone_largo",
+          "value": "char_length(\"branches\".\"phone\") <= 20"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.clinic_members": {
+      "name": "clinic_members",
+      "schema": "",
+      "columns": {
+        "clinic_id": {
+          "name": "clinic_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "member_role",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "specialty": {
+          "name": "specialty",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "clinic_members_user_id_idx": {
+          "name": "clinic_members_user_id_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "clinic_members_clinic_id_clinics_id_fk": {
+          "name": "clinic_members_clinic_id_clinics_id_fk",
+          "tableFrom": "clinic_members",
+          "columnsFrom": [
+            "clinic_id"
+          ],
+          "tableTo": "clinics",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "clinic_members_user_id_users_id_fk": {
+          "name": "clinic_members_user_id_users_id_fk",
+          "tableFrom": "clinic_members",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "clinic_members_clinic_id_user_id_pk": {
+          "name": "clinic_members_clinic_id_user_id_pk",
+          "columns": [
+            "clinic_id",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "clinic_members_aislamiento": {
+          "name": "clinic_members_aislamiento",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "omnisalud_app"
+          ],
+          "using": "\"clinic_members\".\"clinic_id\" = app_clinic_id()",
+          "withCheck": "\"clinic_members\".\"clinic_id\" = app_clinic_id()"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.clinics": {
+      "name": "clinics",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "legal_name": {
+          "name": "legal_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tax_id": {
+          "name": "tax_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "timezone": {
+          "name": "timezone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'America/Santiago'"
+        },
+        "status": {
+          "name": "status",
+          "type": "clinic_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'trial'"
+        },
+        "trial_ends_at": {
+          "name": "trial_ends_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "clinics_slug_unique": {
+          "name": "clinics_slug_unique",
+          "columns": [
+            "slug"
+          ],
+          "nullsNotDistinct": false
+        },
+        "clinics_tax_id_unique": {
+          "name": "clinics_tax_id_unique",
+          "columns": [
+            "tax_id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {
+        "clinics_aislamiento": {
+          "name": "clinics_aislamiento",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "omnisalud_app"
+          ],
+          "using": "\"clinics\".\"id\" = app_clinic_id()",
+          "withCheck": "\"clinics\".\"id\" = app_clinic_id()"
+        }
+      },
+      "checkConstraints": {
+        "clinics_slug_formato": {
+          "name": "clinics_slug_formato",
+          "value": "\"clinics\".\"slug\" ~ '^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$'"
+        },
+        "clinics_tax_id_formato": {
+          "name": "clinics_tax_id_formato",
+          "value": "\"clinics\".\"tax_id\" ~ '^[1-9][0-9]{0,7}-[0-9K]$'"
+        },
+        "clinics_legal_name_largo": {
+          "name": "clinics_legal_name_largo",
+          "value": "char_length(\"clinics\".\"legal_name\") <= 200"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.member_branches": {
+      "name": "member_branches",
+      "schema": "",
+      "columns": {
+        "clinic_id": {
+          "name": "clinic_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "branch_id": {
+          "name": "branch_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "member_branches_sucursal_idx": {
+          "name": "member_branches_sucursal_idx",
+          "columns": [
+            {
+              "expression": "clinic_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "branch_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "member_branches_miembro_fk": {
+          "name": "member_branches_miembro_fk",
+          "tableFrom": "member_branches",
+          "columnsFrom": [
+            "clinic_id",
+            "user_id"
+          ],
+          "tableTo": "clinic_members",
+          "columnsTo": [
+            "clinic_id",
+            "user_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "member_branches_sucursal_fk": {
+          "name": "member_branches_sucursal_fk",
+          "tableFrom": "member_branches",
+          "columnsFrom": [
+            "clinic_id",
+            "branch_id"
+          ],
+          "tableTo": "branches",
+          "columnsTo": [
+            "clinic_id",
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "member_branches_clinic_id_user_id_branch_id_pk": {
+          "name": "member_branches_clinic_id_user_id_branch_id_pk",
+          "columns": [
+            "clinic_id",
+            "user_id",
+            "branch_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "member_branches_ver": {
+          "name": "member_branches_ver",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "omnisalud_app"
+          ],
+          "using": "\"member_branches\".\"clinic_id\" = app_clinic_id()"
+        },
+        "member_branches_crear": {
+          "name": "member_branches_crear",
+          "as": "PERMISSIVE",
+          "for": "INSERT",
+          "to": [
+            "omnisalud_app"
+          ],
+          "withCheck": "\"member_branches\".\"clinic_id\" = app_clinic_id()"
+        },
+        "member_branches_quitar": {
+          "name": "member_branches_quitar",
+          "as": "PERMISSIVE",
+          "for": "DELETE",
+          "to": [
+            "omnisalud_app"
+          ],
+          "using": "\"member_branches\".\"clinic_id\" = app_clinic_id()"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.patients": {
+      "name": "patients",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "clinic_id": {
+          "name": "clinic_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "internal_number": {
+          "name": "internal_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_type": {
+          "name": "document_type",
+          "type": "patient_document_type",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_number": {
+          "name": "document_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "first_name": {
+          "name": "first_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_name": {
+          "name": "last_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "social_name": {
+          "name": "social_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "birth_date": {
+          "name": "birth_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "sex": {
+          "name": "sex",
+          "type": "patient_sex",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mobile_phone": {
+          "name": "mobile_phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "phone": {
+          "name": "phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "commune": {
+          "name": "commune",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "city": {
+          "name": "city",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "occupation": {
+          "name": "occupation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "insurance": {
+          "name": "insurance",
+          "type": "patient_insurance",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "referral_source": {
+          "name": "referral_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notes": {
+          "name": "notes",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "guardian_name": {
+          "name": "guardian_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "guardian_document": {
+          "name": "guardian_document",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "guardian_phone": {
+          "name": "guardian_phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "guardian_relationship": {
+          "name": "guardian_relationship",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "patients_apellido_nombre_idx": {
+          "name": "patients_apellido_nombre_idx",
+          "columns": [
+            {
+              "expression": "clinic_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "last_name",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "first_name",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "patients_clinic_id_clinics_id_fk": {
+          "name": "patients_clinic_id_clinics_id_fk",
+          "tableFrom": "patients",
+          "columnsFrom": [
+            "clinic_id"
+          ],
+          "tableTo": "clinics",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "patients_created_by_users_id_fk": {
+          "name": "patients_created_by_users_id_fk",
+          "tableFrom": "patients",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        },
+        "patients_autor_miembro_fk": {
+          "name": "patients_autor_miembro_fk",
+          "tableFrom": "patients",
+          "columnsFrom": [
+            "clinic_id",
+            "created_by"
+          ],
+          "tableTo": "clinic_members",
+          "columnsTo": [
+            "clinic_id",
+            "user_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "patients_documento_unico": {
+          "name": "patients_documento_unico",
+          "columns": [
+            "clinic_id",
+            "document_type",
+            "document_number"
+          ],
+          "nullsNotDistinct": false
+        },
+        "patients_numero_interno_unico": {
+          "name": "patients_numero_interno_unico",
+          "columns": [
+            "clinic_id",
+            "internal_number"
+          ],
+          "nullsNotDistinct": false
+        },
+        "patients_clinica_id_unico": {
+          "name": "patients_clinica_id_unico",
+          "columns": [
+            "clinic_id",
+            "id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {
+        "patients_ver": {
+          "name": "patients_ver",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "omnisalud_app"
+          ],
+          "using": "\"patients\".\"clinic_id\" = app_clinic_id()"
+        },
+        "patients_crear": {
+          "name": "patients_crear",
+          "as": "PERMISSIVE",
+          "for": "INSERT",
+          "to": [
+            "omnisalud_app"
+          ],
+          "withCheck": "\"patients\".\"clinic_id\" = app_clinic_id()"
+        },
+        "patients_editar": {
+          "name": "patients_editar",
+          "as": "PERMISSIVE",
+          "for": "UPDATE",
+          "to": [
+            "omnisalud_app"
+          ],
+          "using": "\"patients\".\"clinic_id\" = app_clinic_id()",
+          "withCheck": "\"patients\".\"clinic_id\" = app_clinic_id()"
+        }
+      },
+      "checkConstraints": {
+        "patients_numero_interno_positivo": {
+          "name": "patients_numero_interno_positivo",
+          "value": "\"patients\".\"internal_number\" > 0"
+        },
+        "patients_rut_formato": {
+          "name": "patients_rut_formato",
+          "value": "\"patients\".\"document_type\" <> 'rut' OR \"patients\".\"document_number\" ~ '^[1-9][0-9]{0,7}-[0-9K]$'"
+        },
+        "patients_document_number_largo": {
+          "name": "patients_document_number_largo",
+          "value": "char_length(\"patients\".\"document_number\") BETWEEN 1 AND 20"
+        },
+        "patients_first_name_largo": {
+          "name": "patients_first_name_largo",
+          "value": "char_length(\"patients\".\"first_name\") BETWEEN 1 AND 100"
+        },
+        "patients_last_name_largo": {
+          "name": "patients_last_name_largo",
+          "value": "char_length(\"patients\".\"last_name\") BETWEEN 1 AND 100"
+        },
+        "patients_social_name_largo": {
+          "name": "patients_social_name_largo",
+          "value": "char_length(\"patients\".\"social_name\") <= 100"
+        },
+        "patients_mobile_phone_largo": {
+          "name": "patients_mobile_phone_largo",
+          "value": "char_length(\"patients\".\"mobile_phone\") <= 16"
+        },
+        "patients_phone_largo": {
+          "name": "patients_phone_largo",
+          "value": "char_length(\"patients\".\"phone\") <= 20"
+        },
+        "patients_email_largo": {
+          "name": "patients_email_largo",
+          "value": "char_length(\"patients\".\"email\") <= 254"
+        },
+        "patients_address_largo": {
+          "name": "patients_address_largo",
+          "value": "char_length(\"patients\".\"address\") <= 200"
+        },
+        "patients_commune_largo": {
+          "name": "patients_commune_largo",
+          "value": "char_length(\"patients\".\"commune\") <= 100"
+        },
+        "patients_city_largo": {
+          "name": "patients_city_largo",
+          "value": "char_length(\"patients\".\"city\") <= 100"
+        },
+        "patients_occupation_largo": {
+          "name": "patients_occupation_largo",
+          "value": "char_length(\"patients\".\"occupation\") <= 100"
+        },
+        "patients_referral_source_largo": {
+          "name": "patients_referral_source_largo",
+          "value": "char_length(\"patients\".\"referral_source\") <= 100"
+        },
+        "patients_notes_largo": {
+          "name": "patients_notes_largo",
+          "value": "char_length(\"patients\".\"notes\") <= 1000"
+        },
+        "patients_guardian_name_largo": {
+          "name": "patients_guardian_name_largo",
+          "value": "char_length(\"patients\".\"guardian_name\") <= 200"
+        },
+        "patients_guardian_document_largo": {
+          "name": "patients_guardian_document_largo",
+          "value": "char_length(\"patients\".\"guardian_document\") <= 20"
+        },
+        "patients_guardian_phone_largo": {
+          "name": "patients_guardian_phone_largo",
+          "value": "char_length(\"patients\".\"guardian_phone\") <= 20"
+        },
+        "patients_guardian_relationship_largo": {
+          "name": "patients_guardian_relationship_largo",
+          "value": "char_length(\"patients\".\"guardian_relationship\") <= 50"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.users": {
+      "name": "users",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "password_hash": {
+          "name": "password_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "full_name": {
+          "name": "full_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rut": {
+          "name": "rut",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "users_email_unico": {
+          "name": "users_email_unico",
+          "columns": [
+            {
+              "expression": "lower(\"email\")",
+              "isExpression": true,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "users_ver": {
+          "name": "users_ver",
+          "as": "PERMISSIVE",
+          "for": "SELECT",
+          "to": [
+            "omnisalud_app"
+          ],
+          "using": "\"users\".\"id\" = app_user_id() OR EXISTS (\n        SELECT 1 FROM clinic_members m\n        WHERE m.user_id = \"users\".\"id\" AND m.clinic_id = app_clinic_id()\n      )"
+        },
+        "users_editar_propio": {
+          "name": "users_editar_propio",
+          "as": "PERMISSIVE",
+          "for": "UPDATE",
+          "to": [
+            "omnisalud_app"
+          ],
+          "using": "\"users\".\"id\" = app_user_id()",
+          "withCheck": "\"users\".\"id\" = app_user_id()"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "public.clinic_status": {
+      "name": "clinic_status",
+      "schema": "public",
+      "values": [
+        "trial",
+        "active",
+        "past_due",
+        "suspended",
+        "cancelled"
+      ]
+    },
+    "public.member_role": {
+      "name": "member_role",
+      "schema": "public",
+      "values": [
+        "admin",
+        "dentist",
+        "assistant",
+        "reception"
+      ]
+    },
+    "public.patient_document_type": {
+      "name": "patient_document_type",
+      "schema": "public",
+      "values": [
+        "rut",
+        "pasaporte",
+        "otro"
+      ]
+    },
+    "public.patient_insurance": {
+      "name": "patient_insurance",
+      "schema": "public",
+      "values": [
+        "fonasa",
+        "isapre",
+        "particular",
+        "otra"
+      ]
+    },
+    "public.patient_sex": {
+      "name": "patient_sex",
+      "schema": "public",
+      "values": [
+        "F",
+        "M",
+        "X"
+      ]
+    }
+  },
+  "schemas": {},
+  "views": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

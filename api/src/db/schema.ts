@@ -5,6 +5,8 @@ import {
   foreignKey, check,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
+import { BRANCH_LIMITS } from '../../../shared/src/branches';
+import { CLINIC_LIMITS, CLINIC_SLUG_PATTERN, CLINIC_STATUSES } from '../../../shared/src/clinics';
 import {
   PATIENT_DOCUMENT_TYPES, PATIENT_INSURANCES, PATIENT_LIMITS, PATIENT_SEXES,
 } from '../../../shared/src/patients';
@@ -16,17 +18,34 @@ export const appRole = pgRole('omnisalud_app').existing();
 // Condición de aislamiento que reutilizan todas las políticas
 const deEstaClinica = (col: AnyPgColumn) => sql`${col} = app_clinic_id()`;
 
+/** CHECK char_length(col) <= n (los NULL pasan: un CHECK con resultado NULL no falla) */
+const maxLen = (name: string, col: AnyPgColumn, n: number) =>
+  check(name, sql`char_length(${col}) <= ${sql.raw(String(n))}`);
+/** CHECK de largo entre 1 y n para columnas obligatorias */
+const lenBetween = (name: string, col: AnyPgColumn, n: number) =>
+  check(name, sql`char_length(${col}) BETWEEN 1 AND ${sql.raw(String(n))}`);
+
 export const memberRole = pgEnum('member_role', [
   'admin', 'dentist', 'assistant', 'reception',
 ]);
+export const clinicStatus = pgEnum('clinic_status', CLINIC_STATUSES);
 
+// 1 clínica = 1 tenant. La app solo actualiza name, legal_name, tax_id y timezone
+// (GRANT UPDATE por columna en 0007): slug, status y trial_ends_at no.
 export const clinics = pgTable('clinics', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull(),
-  rut: text('rut').unique(),
+  slug: text('slug').notNull().unique(),
+  legalName: text('legal_name'),
+  taxId: text('tax_id').unique(), // RUT de la empresa, normalizado ("12345678-5")
   timezone: text('timezone').notNull().default('America/Santiago'),
+  status: clinicStatus('status').notNull().default('trial'),
+  trialEndsAt: timestamp('trial_ends_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  check('clinics_slug_formato', sql`${t.slug} ~ ${sql.raw(`'${CLINIC_SLUG_PATTERN}'`)}`),
+  check('clinics_tax_id_formato', sql`${t.taxId} ~ ${sql.raw(`'${RUT_NORMALIZED_PATTERN}'`)}`),
+  maxLen('clinics_legal_name_largo', t.legalName, CLINIC_LIMITS.legalName),
   pgPolicy('clinics_aislamiento', {
     for: 'all', to: appRole,
     using: deEstaClinica(t.id),
@@ -81,6 +100,90 @@ export const clinicMembers = pgTable('clinic_members', {
 ]);
 
 // ---------------------------------------------------------------------------
+// Sucursales
+// ---------------------------------------------------------------------------
+
+export const branches = pgTable('branches', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clinicId: uuid('clinic_id').notNull().references(() => clinics.id),
+  name: text('name').notNull(),
+  address: text('address'),
+  commune: text('commune'),
+  city: text('city'),
+  phone: text('phone'),
+  isMain: boolean('is_main').notNull().default(false),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // La mantiene el trigger branches_updated_at (migración custom)
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  // Destino de las FKs compuestas (clinic_id, branch_id) (regla 5)
+  unique('branches_clinica_id_unico').on(t.clinicId, t.id),
+  // Como máximo una sucursal principal por clínica
+  uniqueIndex('branches_principal_unica').on(t.clinicId).where(sql`${t.isMain}`),
+
+  // La principal no se puede archivar
+  check('branches_principal_activa', sql`NOT ${t.isMain} OR ${t.isActive}`),
+  lenBetween('branches_name_largo', t.name, BRANCH_LIMITS.name),
+  maxLen('branches_address_largo', t.address, BRANCH_LIMITS.address),
+  maxLen('branches_commune_largo', t.commune, BRANCH_LIMITS.commune),
+  maxLen('branches_city_largo', t.city, BRANCH_LIMITS.city),
+  maxLen('branches_phone_largo', t.phone, BRANCH_LIMITS.phone),
+
+  // Sin política ni GRANT de DELETE: las sucursales se archivan (is_active).
+  pgPolicy('branches_ver', {
+    for: 'select', to: appRole,
+    using: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('branches_crear', {
+    for: 'insert', to: appRole,
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('branches_editar', {
+    for: 'update', to: appRole,
+    using: deEstaClinica(t.clinicId),
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+]);
+
+// Qué miembros acceden a qué sucursales. Los admin acceden a todas sin necesitar fila.
+export const memberBranches = pgTable('member_branches', {
+  clinicId: uuid('clinic_id').notNull(),
+  userId: uuid('user_id').notNull(),
+  branchId: uuid('branch_id').notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.clinicId, t.userId, t.branchId] }),
+  // Regla 5: miembro y sucursal deben ser de esta misma clínica
+  foreignKey({
+    name: 'member_branches_miembro_fk',
+    columns: [t.clinicId, t.userId],
+    foreignColumns: [clinicMembers.clinicId, clinicMembers.userId],
+  }),
+  foreignKey({
+    name: 'member_branches_sucursal_fk',
+    columns: [t.clinicId, t.branchId],
+    foreignColumns: [branches.clinicId, branches.id],
+  }),
+  // "¿Quiénes acceden a esta sucursal?": la PK tiene user_id en medio
+  index('member_branches_sucursal_idx').on(t.clinicId, t.branchId),
+
+  // Sin política de UPDATE: una asignación se crea o se quita. DELETE concedido
+  // como excepción justificada a la regla 4 (ver la migración custom).
+  pgPolicy('member_branches_ver', {
+    for: 'select', to: appRole,
+    using: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('member_branches_crear', {
+    for: 'insert', to: appRole,
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('member_branches_quitar', {
+    for: 'delete', to: appRole,
+    using: deEstaClinica(t.clinicId),
+  }),
+]);
+
+// ---------------------------------------------------------------------------
 // Pacientes
 // ---------------------------------------------------------------------------
 
@@ -91,13 +194,6 @@ export const patientInsurance = pgEnum('patient_insurance', PATIENT_INSURANCES);
 /** Nombres de constraints que la API distingue al mapear errores 23505 */
 export const PATIENTS_DOCUMENT_UNIQUE = 'patients_documento_unico';
 export const PATIENTS_INTERNAL_NUMBER_UNIQUE = 'patients_numero_interno_unico';
-
-/** CHECK char_length(col) <= n (los NULL pasan: un CHECK con resultado NULL no falla) */
-const maxLen = (name: string, col: AnyPgColumn, n: number) =>
-  check(name, sql`char_length(${col}) <= ${sql.raw(String(n))}`);
-/** CHECK de largo entre 1 y n para columnas obligatorias */
-const lenBetween = (name: string, col: AnyPgColumn, n: number) =>
-  check(name, sql`char_length(${col}) BETWEEN 1 AND ${sql.raw(String(n))}`);
 
 export const patients = pgTable('patients', {
   id: uuid('id').primaryKey().defaultRandom(),
