@@ -9,6 +9,7 @@ import { AuthModule } from './auth/auth.module';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
 import { RolesGuard } from './auth/roles.guard';
 import { PatientsModule } from './patients/patients.module';
+import { BranchesModule } from './branches/branches.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { PatientsModule } from './patients/patients.module';
     DatabaseModule,
     AuthModule,
     PatientsModule,
+    BranchesModule,
   ],
   controllers: [HealthController],
   // Guards globales, todos aquí para que el orden sea explícito (se ejecutan en este orden):

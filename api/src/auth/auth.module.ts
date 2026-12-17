@@ -1,12 +1,14 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
+import { BranchesModule } from '../branches/branches.module';
 import type { Env } from '../config/env';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 
 @Module({
   imports: [
+    BranchesModule, // BranchAccessService: sucursales de la sesión
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (c: ConfigService<Env, true>) => ({

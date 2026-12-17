@@ -1,3 +1,5 @@
+import type { SessionBranch } from '../../../shared/src/branches';
+import type { SessionClinic } from '../../../shared/src/clinics';
 import { memberRole } from '../db/schema';
 
 /**
@@ -25,7 +27,13 @@ export interface AuthUser {
   role: Role;
 }
 
-export interface MeResponse {
+/** Clínica y sucursales accesibles de la sesión: van en GET /auth/me y en el login */
+export interface SessionContext {
+  clinic: SessionClinic;
+  branches: SessionBranch[];
+}
+
+export interface MeResponse extends SessionContext {
   id: string;
   email: string;
   fullName: string;

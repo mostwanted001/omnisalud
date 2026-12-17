@@ -2,9 +2,10 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { and, eq, sql } from 'drizzle-orm';
 import * as argon2 from 'argon2';
-import { DatabaseService } from '../db/database.service';
-import { clinicMembers, users } from '../db/schema';
-import type { AuthUser, JwtPayload, MeResponse, Role } from './auth.types';
+import { BranchAccessService } from '../branches/branch-access.service';
+import { DatabaseService, type Tx } from '../db/database.service';
+import { clinicMembers, clinics, users } from '../db/schema';
+import type { AuthUser, JwtPayload, MeResponse, Role, SessionContext } from './auth.types';
 
 // Hash falso para que "el email no existe" tarde lo mismo que "clave incorrecta"
 const DUMMY_HASH = argon2.hash('esta-clave-no-pertenece-a-nadie');
@@ -14,6 +15,7 @@ export class AuthService {
   constructor(
     private readonly db: DatabaseService,
     private readonly jwt: JwtService,
+    private readonly branchAccess: BranchAccessService,
   ) {}
 
   async login(email: string, password: string, clinicId?: string) {
@@ -52,7 +54,7 @@ export class AuthService {
     }
 
     const payload: JwtPayload = { sub: user.id, cid: chosen.clinic_id, role: chosen.role };
-    return this.buildLoginResponse(payload, user, chosen);
+    return this.buildLoginResponse(payload, user);
   }
 
   /**
@@ -61,8 +63,8 @@ export class AuthService {
    * Exige usuario activo y membresía activa en esa clínica; si no, 401 sin detalles.
    */
   async me(ctx: AuthUser): Promise<MeResponse> {
-    const row = await this.db.withClinic(ctx, async (tx) => {
-      const rows = await tx
+    return this.db.withClinic(ctx, async (tx) => {
+      const [row] = await tx
         .select({
           id: users.id,
           email: users.email,
@@ -79,23 +81,47 @@ export class AuthService {
           eq(clinicMembers.isActive, true),
         ))
         .limit(1);
-      return rows[0];
+      if (!row) throw new UnauthorizedException();
+      return { ...row, ...(await this.loadSession(tx, ctx)) };
     });
+  }
 
-    if (!row) throw new UnauthorizedException();
-    return row;
+  /**
+   * Clínica y sucursales accesibles del usuario. status solo se informa: una clínica
+   * suspendida o cancelada no bloquea el acceso aquí.
+   */
+  private async loadSession(tx: Tx, ctx: AuthUser): Promise<SessionContext> {
+    const [clinic] = await tx
+      .select({
+        id: clinics.id,
+        name: clinics.name,
+        slug: clinics.slug,
+        status: clinics.status,
+        trialEndsAt: clinics.trialEndsAt,
+      })
+      .from(clinics)
+      .where(eq(clinics.id, ctx.clinicId))
+      .limit(1);
+    if (!clinic) throw new UnauthorizedException();
+
+    return {
+      clinic: { ...clinic, trialEndsAt: clinic.trialEndsAt?.toISOString() ?? null },
+      branches: await this.branchAccess.listForSession(tx, ctx),
+    };
   }
 
   private async buildLoginResponse(
     payload: JwtPayload,
     user: { id: string; full_name: string },
-    chosen: { clinic_id: string; clinic_name: string; role: Role },
   ) {
+    // La clínica ya está elegida y validada: desde aquí se lee con RLS, como en /auth/me
+    const ctx: AuthUser = { userId: payload.sub, clinicId: payload.cid, role: payload.role };
+    const session = await this.db.withClinic(ctx, (tx) => this.loadSession(tx, ctx));
     return {
       accessToken: await this.jwt.signAsync(payload),
       user: { id: user.id, fullName: user.full_name },
-      clinic: { id: chosen.clinic_id, name: chosen.clinic_name },
-      role: chosen.role,
+      role: payload.role,
+      ...session,
     };
   }
 }
