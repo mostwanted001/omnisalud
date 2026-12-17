@@ -2,9 +2,10 @@ import {
   PATIENT_LIMITS as L,
   type PatientDocumentType, type PatientInsurance, type PatientSex,
 } from '../../../../shared/src/patients';
+import { LoosePhoneField, OptionalText, RequiredText } from '../../common/dto-fields';
 import {
   BirthDateField, DocumentNumberField, DocumentTypeField, EmailField, InsuranceField,
-  LoosePhoneField, MobilePhoneField, OptionalText, RequiredText, SexField,
+  MobilePhoneField, SexField,
 } from './patient-fields';
 
 /**
@@ -62,7 +63,7 @@ export class UpdatePatientDto {
   @OptionalText(L.referralSource)
   referralSource?: string | null;
 
-  @OptionalText(L.notes)
+  @OptionalText(L.notes, { multiline: true })
   notes?: string | null;
 
   @OptionalText(L.guardianName)

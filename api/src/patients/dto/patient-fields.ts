@@ -1,55 +1,22 @@
 /**
- * Decoradores de validación por campo, compartidos por CreatePatientDto y
- * UpdatePatientDto. Las reglas (límites, enums, normalizadores) vienen de
+ * Decoradores de validación propios de pacientes, compartidos por CreatePatientDto
+ * y UpdatePatientDto (los genéricos están en common/dto-fields.ts, donde también se
+ * explican los modos). Las reglas (límites, enums, normalizadores) vienen de
  * shared/ para que la web, la app y la base usen exactamente las mismas.
- *
- * Modo 'create': el campo obligatorio debe venir.
- * Modo 'update': el campo puede omitirse; si viene, se valida igual (y no acepta null).
- * Los campos opcionales aceptan null (o "" tras el trim) para vaciarlos.
  */
 import { applyDecorators } from '@nestjs/common';
 import { Transform, type TransformFnParams } from 'class-transformer';
 import {
-  IsDefined, IsEmail, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength,
+  IsDefined, IsEmail, IsIn, IsOptional, Matches,
   ValidateBy, ValidateIf, type ValidationArguments,
 } from 'class-validator';
 import {
-  E164_PATTERN, LOOSE_PHONE_PATTERN, PATIENT_DOCUMENT_TYPES, PATIENT_INSURANCES,
+  E164_PATTERN, PATIENT_DOCUMENT_TYPES, PATIENT_INSURANCES,
   PATIENT_LIMITS, PATIENT_SEXES, isPlausibleBirthDate, normalizeDocumentNumber,
   normalizeMobilePhone, todayInTimeZone,
 } from '../../../../shared/src/patients';
-
-export type FieldMode = 'create' | 'update';
-
-const trim = ({ value }: TransformFnParams): unknown =>
-  typeof value === 'string' ? value.trim() : value;
-
-/** "" o solo espacios → null (vaciar el campo); otros strings, con trim */
-const trimToNull = ({ value }: TransformFnParams): unknown => {
-  if (typeof value !== 'string') return value;
-  const t = value.trim();
-  return t === '' ? null : t;
-};
-
-/** En update el campo es opcional, pero si viene (incluido null) se valida */
-const presentIfUpdate = (mode: FieldMode) =>
-  mode === 'update' ? [ValidateIf((_o: object, v: unknown) => v !== undefined)] : [];
-
-/** Campo de texto obligatorio (con trim, 1..max) */
-export function RequiredText(max: number, mode: FieldMode) {
-  return applyDecorators(
-    ...presentIfUpdate(mode),
-    Transform(trim),
-    IsString(),
-    MinLength(1),
-    MaxLength(max),
-  );
-}
-
-/** Campo de texto opcional (con trim; "" → null; null permitido) */
-export function OptionalText(max: number) {
-  return applyDecorators(IsOptional(), Transform(trimToNull), IsString(), MaxLength(max));
-}
+import { hasControlChars } from '../../../../shared/src/text';
+import { Text, trimToNull, type FieldMode } from '../../common/dto-fields';
 
 /**
  * Documento: en update, document_type y document_number viajan juntos (la
@@ -73,18 +40,20 @@ export function DocumentTypeField(mode: FieldMode) {
 /**
  * Número de documento. Si es válido para su tipo se normaliza (RUT: módulo 11,
  * "12345678-5"; pasaporte/otro: mayúsculas). Si no, queda con trim y la
- * validación lo rechaza.
+ * validación lo rechaza. Con caracteres de control no se normaliza: colapsar los
+ * espacios ocultaría un "\n" intermedio en vez de rechazarlo.
  */
 export function DocumentNumberField(mode: FieldMode) {
   return applyDecorators(
     ...documentPair(mode),
     Transform(({ value, obj }: TransformFnParams) => {
       if (typeof value !== 'string') return value;
+      const trimmed = value.trim();
+      if (hasControlChars(trimmed)) return trimmed;
       const docType = (obj as { documentType?: unknown }).documentType;
-      return normalizeDocumentNumber(docType, value) ?? value.trim();
+      return normalizeDocumentNumber(docType, trimmed) ?? trimmed;
     }),
-    IsString(),
-    MaxLength(PATIENT_LIMITS.documentNumber),
+    Text(PATIENT_LIMITS.documentNumber),
     ValidateBy({
       name: 'isPatientDocumentNumber',
       validator: {
@@ -119,10 +88,10 @@ export function MobilePhoneField() {
     IsOptional(),
     Transform((p: TransformFnParams) => {
       const v = trimToNull(p);
-      return typeof v === 'string' ? (normalizeMobilePhone(v) ?? v) : v;
+      // Con caracteres de control no se normaliza: quitar separadores los ocultaría
+      return typeof v === 'string' && !hasControlChars(v) ? (normalizeMobilePhone(v) ?? v) : v;
     }),
-    IsString(),
-    MaxLength(PATIENT_LIMITS.mobilePhone),
+    Text(PATIENT_LIMITS.mobilePhone),
     Matches(new RegExp(E164_PATTERN), {
       message: 'mobilePhone debe ser un celular válido en formato E.164 (ej.: +56912345678)',
     }),
@@ -137,14 +106,6 @@ export function MobilePhoneField() {
   );
 }
 
-/** Teléfono libre (fijo, apoderado): dígitos y separadores comunes */
-export function LoosePhoneField(max: number) {
-  return applyDecorators(
-    OptionalText(max),
-    Matches(new RegExp(LOOSE_PHONE_PATTERN), { message: '$property no es un teléfono válido' }),
-  );
-}
-
 export function EmailField() {
   return applyDecorators(
     IsOptional(),
@@ -152,8 +113,7 @@ export function EmailField() {
       const v = trimToNull(p);
       return typeof v === 'string' ? v.toLowerCase() : v;
     }),
-    IsString(),
-    MaxLength(PATIENT_LIMITS.email),
+    Text(PATIENT_LIMITS.email),
     IsEmail(),
   );
 }

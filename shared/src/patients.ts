@@ -17,7 +17,7 @@ export type PatientSex = (typeof PATIENT_SEXES)[number];
 export const PATIENT_INSURANCES = ['fonasa', 'isapre', 'particular', 'otra'] as const;
 export type PatientInsurance = (typeof PATIENT_INSURANCES)[number];
 
-/** Largo máximo (en caracteres) de cada campo de texto */
+/** Largo máximo de cada campo de texto, medido con textLength() (ver text.ts) */
 export const PATIENT_LIMITS = {
   documentNumber: 20,
   firstName: 100,
