@@ -29,7 +29,10 @@ export const routes: Routes = [
 
         { path: 'pacientes/:id', title: 'Ficha · OmniSalud',
             loadComponent: () => import('./features/patients/patient-detail/patient-detail').then((m) => m.PatientDetail) },
-        { path: 'pacientes/:id/editar', title: 'Editar paciente · OmniSalud', data: { title: 'Editar paciente' }, loadComponent: soon },
+
+        { path: 'pacientes/:id/editar', title: 'Editar paciente · OmniSalud',
+              loadComponent: () => import('./features/patients/patient-new/patient-new').then((m) => m.PatientNew),
+              canDeactivate: [(c: { canLeave(): boolean }) => c.canLeave()] },
 
         { path: 'presupuestos', title: 'Presupuestos · OmniSalud', data: { title: 'Presupuestos' },
           canActivate: [roleGuard(['admin', 'dentist', 'reception'])], loadComponent: soon },

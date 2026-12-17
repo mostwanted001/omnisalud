@@ -1,13 +1,29 @@
 <form [formGroup]="form" (ngSubmit)="submit()" novalidate class="mx-auto max-w-4xl">
   <!-- Encabezado -->
-  <a routerLink="/pacientes" class="inline-flex items-center gap-1 text-sm text-muted transition hover:text-ink">
+  <a [routerLink]="isEdit ? ['/pacientes', patientId] : ['/pacientes']" class="inline-flex items-center gap-1 text-sm text-muted transition hover:text-ink">
     <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
       <path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" />
     </svg>
-    Pacientes
+    {{ isEdit ? 'Ficha del paciente' : 'Pacientes' }}
   </a>
-  <h1 class="mt-2 text-2xl font-semibold tracking-tight text-ink">Nuevo paciente</h1>
+  <h1 class="mt-2 text-2xl font-semibold tracking-tight text-ink">{{ isEdit ? 'Editar paciente' : 'Nuevo paciente' }}</h1>
   <p class="mt-1 text-sm text-muted">Los campos con <span class="text-danger">*</span> son obligatorios. El resto lo puedes completar después.</p>
+
+  @if (loadState() === 'loading') {
+    <div class="mt-8 space-y-3 rounded-2xl border border-line bg-white p-6" aria-busy="true">
+      <span class="block h-4 w-1/3 animate-pulse rounded bg-canvas"></span>
+      <span class="block h-4 w-1/2 animate-pulse rounded bg-canvas"></span>
+      <span class="block h-4 w-2/5 animate-pulse rounded bg-canvas"></span>
+    </div>
+  } @else if (loadState() !== 'ready') {
+    <div class="mt-8 rounded-2xl border border-line bg-white px-6 py-16 text-center">
+      <p class="font-medium text-ink">
+        {{ loadState() === 'notfound' ? 'Paciente no encontrado' : 'No pudimos cargar al paciente' }}
+      </p>
+      <a routerLink="/pacientes" class="mt-4 inline-block text-sm font-medium text-primary hover:underline">Volver a pacientes</a>
+    </div>
+  } @else {
+
 
   @if (serverError()) {
     <div role="alert" class="mt-6 rounded-xl border border-danger/30 bg-danger/5 px-4 py-3 text-sm text-danger">{{ serverError() }}</div>
@@ -207,7 +223,7 @@
 
   <!-- Barra de acciones fija -->
   <div class="sticky bottom-4 mt-8 flex items-center justify-end gap-3 rounded-2xl border border-line bg-white/90 p-3 shadow-lg shadow-primary/5 backdrop-blur">
-    <a routerLink="/pacientes" class="inline-flex h-11 items-center rounded-xl border border-line px-5 text-sm font-medium text-ink transition hover:bg-canvas">
+    <a [routerLink]="isEdit ? ['/pacientes', patientId] : ['/pacientes']" class="inline-flex h-11 items-center rounded-xl border border-line px-5 text-sm font-medium text-ink transition hover:bg-canvas">
       Cancelar
     </a>
     <button type="submit" [disabled]="saving() || !!duplicate()"
@@ -219,8 +235,9 @@
         </svg>
         Guardando…
       } @else {
-        Guardar paciente
+        {{ isEdit ? 'Guardar cambios' : 'Guardar paciente' }}
       }
     </button>
   </div>
+}
 </form>

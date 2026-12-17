@@ -57,3 +57,6 @@ export const SEX_LABEL: Record<Sex, string> = { F: 'Femenino', M: 'Masculino', X
 export const INSURANCE_LABEL: Record<Insurance, string> = {
   fonasa: 'Fonasa', isapre: 'Isapre', particular: 'Particular', otra: 'Otra',
 };
+
+/** En PATCH, null vacía un campo opcional */
+export type UpdatePatientDto = { [K in keyof CreatePatientDto]?: CreatePatientDto[K] | null };

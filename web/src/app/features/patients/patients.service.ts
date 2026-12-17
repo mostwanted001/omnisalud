@@ -1,6 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import type { CreatePatientDto, Page, Patient, PatientListItem } from './patient.models';
+import type { CreatePatientDto, Page, Patient, PatientListItem, UpdatePatientDto } from './patient.models';
 
 export interface PatientQuery {
   q?: string;
@@ -34,6 +34,10 @@ export class PatientsService {
 
   unarchive(id: string) {
     return this.http.patch<void>(`/api/patients/${encodeURIComponent(id)}/unarchive`, {});
+  }
+
+  update(id: string, dto: UpdatePatientDto) {
+    return this.http.patch<Patient>(`/api/patients/${encodeURIComponent(id)}`, dto);
   }
 
 }
