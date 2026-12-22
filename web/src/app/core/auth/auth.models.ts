@@ -7,6 +7,7 @@ export interface LoginSuccess {
   user: { id: string; fullName: string };
   clinic: { id: string; name: string };
   role: Role;
+  branches: BranchOption[];
 }
 
 export interface ClinicSelection { requiresClinic: true; clinics: ClinicOption[] }
@@ -17,6 +18,7 @@ export interface Session {
   token: string;
   user: LoginSuccess['user'];
   clinic: LoginSuccess['clinic'];
+  branches: BranchOption[];
   role: Role;
 }
 
@@ -26,3 +28,10 @@ export const ROLE_LABEL: Record<Role, string> = {
   assistant: 'Asistente',
   reception: 'Recepción',
 };
+
+export interface BranchOption {
+  id: string;
+  name: string;
+  isMain: boolean;
+}
+

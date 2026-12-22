@@ -5,6 +5,7 @@ import { filter } from 'rxjs';
 import { ROLE_LABEL } from '../../core/auth/auth.models';
 import { AuthService } from '../../core/auth/auth.service';
 import { NAV } from '../nav';
+import { BranchService } from '../../core/branch/branch.service';
 
 @Component({
   selector: 'app-shell',
@@ -18,6 +19,7 @@ export class Shell {
   readonly session = this.auth.session;
   readonly sidebarOpen = signal(false);   // menú lateral en móvil
   readonly userMenuOpen = signal(false);  // menú del usuario
+  readonly branch = inject(BranchService);
 
   /** Solo las opciones que el rol del usuario puede ver */
   readonly nav = computed(() => {

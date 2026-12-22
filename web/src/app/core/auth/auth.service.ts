@@ -35,7 +35,7 @@ export class AuthService {
   }
 
   private start(res: LoginSuccess): void {
-    const s: Session = { token: res.accessToken, user: res.user, clinic: res.clinic, role: res.role };
+    const s: Session = { token: res.accessToken, user: res.user, clinic: res.clinic, role: res.role, branches: res.branches ?? [] };
     this._session.set(s);
     sessionStorage.setItem(KEY, JSON.stringify(s));
   }
@@ -51,7 +51,7 @@ function restore(): Session | null {
       sessionStorage.removeItem(KEY);
       return null;
     }
-    return s;
+    return { ...s, branches: s.branches ?? [] };
   } catch {
     return null;
   }
