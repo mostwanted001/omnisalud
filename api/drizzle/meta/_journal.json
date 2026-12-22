@@ -71,6 +71,20 @@
       "when": 1797455512587,
       "tag": "0009_branches_seguridad",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797973416340,
+      "tag": "0010_price_lists",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797973424479,
+      "tag": "0011_price_lists_seguridad",
+      "breakpoints": true
     }
   ]
 }

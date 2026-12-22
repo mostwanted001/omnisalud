@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   pgTable, pgEnum, pgRole, pgPolicy,
-  uuid, text, boolean, timestamp, date, integer, primaryKey, uniqueIndex, unique, index,
+  uuid, text, boolean, timestamp, date, integer, numeric, primaryKey, uniqueIndex, unique, index,
   foreignKey, check,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
@@ -11,6 +11,10 @@ import {
   PATIENT_DOCUMENT_TYPES, PATIENT_INSURANCES, PATIENT_LIMITS, PATIENT_SEXES,
 } from '../../../shared/src/patients';
 import { RUT_NORMALIZED_PATTERN } from '../../../shared/src/rut';
+import {
+  PRICE_CLP_MAX, PRICING_MODES, SERVICE_KINDS, SERVICE_LIMITS, SERVICE_MAX_DURATION_MIN,
+  VR_UNITS_MAX, VR_VALUE_CLP_MAX,
+} from '../../../shared/src/services';
 
 // Rol creado en Docker: Drizzle solo lo referencia, no lo crea.
 export const appRole = pgRole('omnisalud_app').existing();
@@ -24,6 +28,9 @@ const maxLen = (name: string, col: AnyPgColumn, n: number) =>
 /** CHECK de largo entre 1 y n para columnas obligatorias */
 const lenBetween = (name: string, col: AnyPgColumn, n: number) =>
   check(name, sql`char_length(${col}) BETWEEN 1 AND ${sql.raw(String(n))}`);
+/** CHECK de rango numérico, ambos extremos inclusive (los NULL pasan) */
+const numBetween = (name: string, col: AnyPgColumn, min: number, max: number) =>
+  check(name, sql`${col} BETWEEN ${sql.raw(String(min))} AND ${sql.raw(String(max))}`);
 
 export const memberRole = pgEnum('member_role', [
   'admin', 'dentist', 'assistant', 'reception',
@@ -272,5 +279,216 @@ export const patients = pgTable('patients', {
     for: 'update', to: appRole,
     using: deEstaClinica(t.clinicId),
     withCheck: deEstaClinica(t.clinicId),
+  }),
+]);
+
+// ---------------------------------------------------------------------------
+// Prestaciones y aranceles
+// ---------------------------------------------------------------------------
+
+export const serviceKind = pgEnum('service_kind', SERVICE_KINDS);
+export const pricingMode = pgEnum('pricing_mode', PRICING_MODES);
+
+/** Nombres de índices únicos que la API distingue al mapear errores 23505 */
+export const SERVICE_CATEGORIES_NAME_UNIQUE = 'service_categories_nombre_unico';
+export const SERVICES_ACTIVE_NAME_UNIQUE = 'services_nombre_activo_unico';
+export const PRICE_LISTS_CLINIC_DEFAULT_UNIQUE = 'price_lists_defecto_clinica_unico';
+export const PRICE_LISTS_PROFESSIONAL_DEFAULT_UNIQUE = 'price_lists_defecto_profesional_unico';
+
+export const serviceCategories = pgTable('service_categories', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clinicId: uuid('clinic_id').notNull().references(() => clinics.id),
+  name: text('name').notNull(),
+  sortOrder: integer('sort_order').notNull().default(0),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // La mantiene el trigger service_categories_updated_at (migración custom)
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  // Destino de la FK compuesta de services (regla 5)
+  unique('service_categories_clinica_id_unico').on(t.clinicId, t.id),
+  // Incluye archivadas: desarchivar nunca choca
+  uniqueIndex(SERVICE_CATEGORIES_NAME_UNIQUE).on(t.clinicId, sql`lower(${t.name})`),
+
+  check('service_categories_sort_order_rango', sql`${t.sortOrder} >= 0`),
+  lenBetween('service_categories_name_largo', t.name, SERVICE_LIMITS.categoryName),
+
+  // Sin política ni GRANT de DELETE: se archivan (is_active).
+  pgPolicy('service_categories_ver', {
+    for: 'select', to: appRole,
+    using: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('service_categories_crear', {
+    for: 'insert', to: appRole,
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('service_categories_editar', {
+    for: 'update', to: appRole,
+    using: deEstaClinica(t.clinicId),
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+]);
+
+export const services = pgTable('services', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clinicId: uuid('clinic_id').notNull().references(() => clinics.id),
+  categoryId: uuid('category_id').notNull(),
+  name: text('name').notNull(),
+  code: text('code'),
+  // Inmutable (sin GRANT UPDATE): de él depende que un ítem pueda ir por V.R.
+  kind: serviceKind('kind').notNull(),
+  durationMin: integer('duration_min'),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // La mantiene el trigger services_updated_at (migración custom)
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  createdBy: uuid('created_by').notNull(),
+}, (t) => [
+  // Destino de la FK compuesta de price_list_items (regla 5)
+  unique('services_clinica_id_unico').on(t.clinicId, t.id),
+  // Solo entre activas: se puede reutilizar el nombre de una archivada
+  uniqueIndex(SERVICES_ACTIVE_NAME_UNIQUE).on(t.clinicId, sql`lower(${t.name})`).where(sql`${t.isActive}`),
+  // Regla 5: categoría y autor deben ser de esta misma clínica
+  foreignKey({
+    name: 'services_categoria_fk',
+    columns: [t.clinicId, t.categoryId],
+    foreignColumns: [serviceCategories.clinicId, serviceCategories.id],
+  }),
+  foreignKey({
+    name: 'services_autor_miembro_fk',
+    columns: [t.clinicId, t.createdBy],
+    foreignColumns: [clinicMembers.clinicId, clinicMembers.userId],
+  }),
+  index('services_categoria_idx').on(t.clinicId, t.categoryId),
+
+  lenBetween('services_name_largo', t.name, SERVICE_LIMITS.name),
+  lenBetween('services_code_largo', t.code, SERVICE_LIMITS.code),
+  numBetween('services_duration_min_rango', t.durationMin, 1, SERVICE_MAX_DURATION_MIN),
+
+  // Sin política ni GRANT de DELETE: se archivan (is_active).
+  pgPolicy('services_ver', {
+    for: 'select', to: appRole,
+    using: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('services_crear', {
+    for: 'insert', to: appRole,
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('services_editar', {
+    for: 'update', to: appRole,
+    using: deEstaClinica(t.clinicId),
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+]);
+
+// Arancel de la clínica (professional_id NULL) o de un profesional
+export const priceLists = pgTable('price_lists', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clinicId: uuid('clinic_id').notNull().references(() => clinics.id),
+  name: text('name').notNull(),
+  professionalId: uuid('professional_id'),
+  isDefault: boolean('is_default').notNull().default(false),
+  validFrom: date('valid_from', { mode: 'string' }),
+  validTo: date('valid_to', { mode: 'string' }),
+  vrValueClp: integer('vr_value_clp'),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // La mantiene el trigger price_lists_updated_at (migración custom)
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  // Destino de la FK compuesta de price_list_items (regla 5)
+  unique('price_lists_clinica_id_unico').on(t.clinicId, t.id),
+  // Regla 5: el profesional debe ser miembro de esta misma clínica
+  foreignKey({
+    name: 'price_lists_profesional_fk',
+    columns: [t.clinicId, t.professionalId],
+    foreignColumns: [clinicMembers.clinicId, clinicMembers.userId],
+  }),
+  // Como máximo un arancel por defecto por ámbito (clínica o profesional)
+  uniqueIndex(PRICE_LISTS_CLINIC_DEFAULT_UNIQUE).on(t.clinicId)
+    .where(sql`${t.isDefault} AND ${t.isActive} AND ${t.professionalId} IS NULL`),
+  uniqueIndex(PRICE_LISTS_PROFESSIONAL_DEFAULT_UNIQUE).on(t.clinicId, t.professionalId)
+    .where(sql`${t.isDefault} AND ${t.isActive} AND ${t.professionalId} IS NOT NULL`),
+  index('price_lists_profesional_idx').on(t.clinicId, t.professionalId),
+
+  lenBetween('price_lists_name_largo', t.name, SERVICE_LIMITS.priceListName),
+  numBetween('price_lists_vr_value_clp_rango', t.vrValueClp, 1, VR_VALUE_CLP_MAX),
+  check('price_lists_vigencia_orden', sql`${t.validTo} >= ${t.validFrom}`),
+  check('price_lists_defecto_activo', sql`NOT ${t.isDefault} OR ${t.isActive}`),
+  // El por defecto rige siempre: sin vigencia
+  check('price_lists_defecto_sin_vigencia',
+    sql`NOT ${t.isDefault} OR (${t.validFrom} IS NULL AND ${t.validTo} IS NULL)`),
+
+  // Sin política ni GRANT de DELETE: se archivan (is_active).
+  pgPolicy('price_lists_ver', {
+    for: 'select', to: appRole,
+    using: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('price_lists_crear', {
+    for: 'insert', to: appRole,
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('price_lists_editar', {
+    for: 'update', to: appRole,
+    using: deEstaClinica(t.clinicId),
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+]);
+
+// Precio de una prestación en un arancel. Un trigger (migración custom) impide que una
+// prestación de laboratorio vaya por V.R.
+export const priceListItems = pgTable('price_list_items', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clinicId: uuid('clinic_id').notNull().references(() => clinics.id),
+  priceListId: uuid('price_list_id').notNull(),
+  serviceId: uuid('service_id').notNull(),
+  pricingMode: pricingMode('pricing_mode').notNull(),
+  priceClp: integer('price_clp'),
+  vrUnits: numeric('vr_units', { precision: 10, scale: 2, mode: 'number' }),
+  allowsDiscount: boolean('allows_discount').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // La mantiene el trigger price_list_items_updated_at (migración custom)
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  // Un precio por prestación en cada arancel. También sirve de índice por arancel.
+  unique('price_list_items_prestacion_unica').on(t.priceListId, t.serviceId),
+  // Regla 5: arancel y prestación deben ser de esta misma clínica
+  foreignKey({
+    name: 'price_list_items_arancel_fk',
+    columns: [t.clinicId, t.priceListId],
+    foreignColumns: [priceLists.clinicId, priceLists.id],
+  }),
+  foreignKey({
+    name: 'price_list_items_prestacion_fk',
+    columns: [t.clinicId, t.serviceId],
+    foreignColumns: [services.clinicId, services.id],
+  }),
+  index('price_list_items_prestacion_idx').on(t.clinicId, t.serviceId),
+
+  numBetween('price_list_items_price_clp_rango', t.priceClp, 0, PRICE_CLP_MAX),
+  numBetween('price_list_items_vr_units_rango', t.vrUnits, 0, VR_UNITS_MAX),
+  check('price_list_items_modo_coherente', sql`(
+    ${t.pricingMode} = 'fixed' AND ${t.priceClp} IS NOT NULL AND ${t.vrUnits} IS NULL
+  ) OR (
+    ${t.pricingMode} = 'vr' AND ${t.priceClp} IS NULL AND ${t.vrUnits} IS NOT NULL
+  )`),
+
+  pgPolicy('price_list_items_ver', {
+    for: 'select', to: appRole,
+    using: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('price_list_items_crear', {
+    for: 'insert', to: appRole,
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('price_list_items_editar', {
+    for: 'update', to: appRole,
+    using: deEstaClinica(t.clinicId),
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+  // DELETE concedido como excepción justificada a la regla 4 (ver la migración custom)
+  pgPolicy('price_list_items_quitar', {
+    for: 'delete', to: appRole,
+    using: deEstaClinica(t.clinicId),
   }),
 ]);
