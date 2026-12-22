@@ -1,13 +1,6 @@
 import { normalizeRut } from '../../../shared/src/rut';
 
-/**
- * Escapa los comodines de LIKE/ILIKE para buscar el texto literal.
- * Se usa junto con `ESCAPE '\'` explícito en la consulta. El orden importa:
- * primero la barra, para no duplicar las barras agregadas por % y _.
- */
-export function escapeLike(input: string): string {
-  return input.replace(/[\\%_]/g, (c) => `\\${c}`);
-}
+export { containsPattern, escapeLike } from '../common/like';
 
 /** Máximo de una columna integer de Postgres (int4) */
 export const PG_INT4_MAX = 2_147_483_647;
@@ -26,11 +19,6 @@ export function parseInternalNumberQuery(q: string): number | null {
   const max = String(PG_INT4_MAX);
   if (digits.length > max.length || (digits.length === max.length && digits > max)) return null;
   return Number(digits);
-}
-
-/** Patrón "contiene" ya escapado */
-export function containsPattern(input: string): string {
-  return `%${escapeLike(input)}%`;
 }
 
 /**

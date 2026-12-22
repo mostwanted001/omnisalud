@@ -1,14 +1,14 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, eq, or, sql, type SQL } from 'drizzle-orm';
-import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { AuthUser } from '../auth/auth.types';
+import { containsPattern, ilike } from '../common/like';
 import { isUniqueViolation } from '../common/pg-errors';
 import { DatabaseService, type Tx } from '../db/database.service';
 import { patients, PATIENTS_DOCUMENT_UNIQUE } from '../db/schema';
 import type { CreatePatientDto } from './dto/create-patient.dto';
 import type { ListPatientsQueryDto } from './dto/list-patients-query.dto';
 import type { UpdatePatientDto } from './dto/update-patient.dto';
-import { containsPattern, parseInternalNumberQuery, rutSearchVariant } from './patient-search';
+import { parseInternalNumberQuery, rutSearchVariant } from './patient-search';
 
 /**
  * Espacio de nombres del advisory lock del correlativo (primer argumento de
@@ -65,10 +65,6 @@ const EDITABLE_FIELDS = [
 
 const NOT_FOUND = 'Paciente no encontrado';
 const DUPLICATE_DOCUMENT = 'Ya existe un paciente con ese documento en la clínica';
-
-/** ILIKE con ESCAPE explícito: el patrón ya viene escapado por escapeLike */
-const ilike = (col: AnyPgColumn | SQL, pattern: string): SQL =>
-  sql`${col} ILIKE ${pattern} ESCAPE '\\'`;
 
 @Injectable()
 export class PatientsService {
