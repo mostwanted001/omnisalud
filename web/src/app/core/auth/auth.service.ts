@@ -1,8 +1,8 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { Observable, tap } from 'rxjs';
-import type { LoginResponse, LoginSuccess, Session } from './auth.models';
+import { Observable, tap, catchError, EMPTY } from 'rxjs';
+import type { BranchOption, LoginResponse, LoginSuccess, Session } from './auth.models';
 
 const KEY = 'os.session';
 
@@ -30,9 +30,35 @@ export class AuthService {
     void this.router.navigateByUrl('/login');
   }
 
+
+
   token(): string | null {
     return this._session()?.token ?? null;
   }
+
+
+  refresh(): Observable<unknown> {
+    const current = this._session();
+    if (!current) return EMPTY;
+
+    return this.http
+      .get<Partial<Pick<Session, 'user' | 'clinic' | 'role'>> & { branches?: BranchOption[] }>('/api/auth/me')
+      .pipe(
+        tap((me) => {
+          const s: Session = {
+            ...current,
+            user: me.user ?? current.user,
+            clinic: me.clinic ?? current.clinic,
+            role: me.role ?? current.role,
+            branches: me.branches ?? current.branches,
+          };
+          this._session.set(s);
+          sessionStorage.setItem(KEY, JSON.stringify(s));
+        }),
+        catchError(() => EMPTY),
+      );
+  }
+
 
   private start(res: LoginSuccess): void {
     const s: Session = { token: res.accessToken, user: res.user, clinic: res.clinic, role: res.role, branches: res.branches ?? [] };

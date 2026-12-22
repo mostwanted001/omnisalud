@@ -18,30 +18,44 @@ export const routes: Routes = [
       { path: '', title: 'Inicio · OmniSalud',
         loadComponent: () => import('./features/home/home').then((m) => m.Home) },
 
-        { path: 'agenda', title: 'Agenda · OmniSalud', data: { title: 'Agenda' }, loadComponent: soon },
+      { path: 'agenda', title: 'Agenda · OmniSalud', data: { title: 'Agenda' }, loadComponent: soon },
 
-        { path: 'pacientes', title: 'Pacientes · OmniSalud',
+      { path: 'pacientes', title: 'Pacientes · OmniSalud',
         loadComponent: () => import('./features/patients/patients-list/patients-list').then((m) => m.PatientsList) },
 
-        { path: 'pacientes/nuevo', title: 'Nuevo paciente · OmniSalud',
-          loadComponent: () => import('./features/patients/patient-new/patient-new').then((m) => m.PatientNew),
+      { path: 'pacientes/nuevo', title: 'Nuevo paciente · OmniSalud',
+        loadComponent: () => import('./features/patients/patient-new/patient-new').then((m) => m.PatientNew),
+        canDeactivate: [(c: { canLeave(): boolean }) => c.canLeave()] },
+
+      { path: 'pacientes/:id', title: 'Ficha · OmniSalud',
+        loadComponent: () => import('./features/patients/patient-detail/patient-detail').then((m) => m.PatientDetail) },
+
+      { path: 'pacientes/:id/editar', title: 'Editar paciente · OmniSalud',
+        loadComponent: () => import('./features/patients/patient-new/patient-new').then((m) => m.PatientNew),
+        canDeactivate: [(c: { canLeave(): boolean }) => c.canLeave()] },
+
+      { path: 'presupuestos', title: 'Presupuestos · OmniSalud', data: { title: 'Presupuestos' },
+        canActivate: [roleGuard(['admin', 'dentist', 'reception'])], loadComponent: soon },
+
+      { path: 'equipo', title: 'Equipo · OmniSalud', data: { title: 'Equipo' },
+        canActivate: [roleGuard(['admin'])], loadComponent: soon },
+
+      // Configuración (solo admin). Por ahora solo tiene Sucursales.
+      { path: 'configuracion', pathMatch: 'full', redirectTo: 'configuracion/sucursales' },
+
+      { path: 'configuracion/sucursales', title: 'Sucursales · OmniSalud',
+        canActivate: [roleGuard(['admin'])],
+        loadComponent: () => import('./features/branches/branches-list/branches-list').then((m) => m.BranchesList) },
+
+        { path: 'configuracion/sucursales/nueva', title: 'Nueva sucursal · OmniSalud',
+          canActivate: [roleGuard(['admin'])],
+          loadComponent: () => import('./features/branches/branch-form/branch-form').then((m) => m.BranchForm),
           canDeactivate: [(c: { canLeave(): boolean }) => c.canLeave()] },
 
-        { path: 'pacientes/:id', title: 'Ficha · OmniSalud',
-            loadComponent: () => import('./features/patients/patient-detail/patient-detail').then((m) => m.PatientDetail) },
-
-        { path: 'pacientes/:id/editar', title: 'Editar paciente · OmniSalud',
-              loadComponent: () => import('./features/patients/patient-new/patient-new').then((m) => m.PatientNew),
-              canDeactivate: [(c: { canLeave(): boolean }) => c.canLeave()] },
-
-        { path: 'presupuestos', title: 'Presupuestos · OmniSalud', data: { title: 'Presupuestos' },
-          canActivate: [roleGuard(['admin', 'dentist', 'reception'])], loadComponent: soon },
-
-        { path: 'equipo', title: 'Equipo · OmniSalud', data: { title: 'Equipo' },
-          canActivate: [roleGuard(['admin'])], loadComponent: soon },
-
-        { path: 'configuracion', title: 'Configuración · OmniSalud', data: { title: 'Configuración' },
-          canActivate: [roleGuard(['admin'])], loadComponent: soon },
+        { path: 'configuracion/sucursales/:id/editar', title: 'Editar sucursal · OmniSalud',
+          canActivate: [roleGuard(['admin'])],
+          loadComponent: () => import('./features/branches/branch-form/branch-form').then((m) => m.BranchForm),
+          canDeactivate: [(c: { canLeave(): boolean }) => c.canLeave()] },
     ],
   },
   { path: '**', redirectTo: '' },
