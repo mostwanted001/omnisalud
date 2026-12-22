@@ -81,8 +81,8 @@ async function check(c, name, ctx, sql, params, expect) {
   // Con A fijada
   await check(c, 'A: clinics visibles = solo A', ctxA, `SELECT id FROM clinics`, [],
     (o) => o.ok && o.rowCount === 1 && o.rows[0].id === A);
-  await check(c, 'A: clinic_members todas de A (4)', ctxA, `SELECT DISTINCT clinic_id, count(*) OVER () n FROM clinic_members`, [],
-    (o) => o.ok && o.rowCount === 1 && o.rows[0].clinic_id === A && Number(o.rows[0].n) === 4);
+  await check(c, 'A: clinic_members todas de A (6)', ctxA, `SELECT DISTINCT clinic_id, count(*) OVER () n FROM clinic_members`, [],
+    (o) => o.ok && o.rowCount === 1 && o.rows[0].clinic_id === A && Number(o.rows[0].n) === 6);
   await check(c, 'A: clinics WHERE id = B → 0', ctxA, `SELECT count(*) n FROM clinics WHERE id = $1`, [B], zero);
   await check(c, 'A: clinic_members WHERE clinic_id = B → 0', ctxA, `SELECT count(*) n FROM clinic_members WHERE clinic_id = $1`, [B], zero);
   await check(c, 'A: users de B → 0', ctxA, `SELECT count(*) n FROM users WHERE id = ANY($1::uuid[])`, [[B_ADMIN, B_RECEP]], zero);
@@ -283,6 +283,147 @@ async function check(c, name, ctx, sql, params, expect) {
     await check(c, 'member_branches A: DELETE de B → 0 filas', ctxA,
       `DELETE FROM member_branches WHERE clinic_id = $1`, [B], noRows);
     await check(c, 'member_branches sin contexto: DELETE de todo → 0 filas', null, `DELETE FROM member_branches`, [], noRows);
+  }
+
+  // ---------------------------------------------------------------------------
+  // service_categories, services, price_lists y price_list_items (OMNI-53): FORCE RLS,
+  // UPDATE por columnas, sin DELETE/TRUNCATE salvo DELETE en price_list_items.
+  // Precondición: los datos que deja pricing.e2e-spec.ts (seedPricingSample) en A y en B,
+  // vistos cada uno con su propio contexto; si no, los casos sobre B serían vacíos.
+  // ---------------------------------------------------------------------------
+  const A_DENTIST = 'a0a00000-0000-4000-8000-000000000005';
+  const B_DENTIST = 'b0b00000-0000-4000-8000-000000000003';
+  async function pricingIds(ctx) {
+    await c.query('BEGIN');
+    try {
+      await c.query(`SELECT set_config('app.clinic_id', $1, true), set_config('app.user_id', $2, true)`, [ctx.clinic, ctx.user]);
+      const id = async (sql) => (await c.query(sql)).rows[0]?.id;
+      return {
+        service_categories: await id(`SELECT id FROM service_categories ORDER BY sort_order LIMIT 1`),
+        clinical: await id(`SELECT id FROM services WHERE name = 'QA RLS clínica' AND kind = 'clinical'`),
+        lab: await id(`SELECT id FROM services WHERE name = 'QA RLS laboratorio' AND kind = 'laboratory'`),
+        clinicList: await id(`SELECT id FROM price_lists WHERE is_default AND professional_id IS NULL`),
+        price_lists: await id(`SELECT id FROM price_lists WHERE name = 'QA RLS arancel' AND professional_id IS NOT NULL`),
+        price_list_items: await id(`SELECT id FROM price_list_items WHERE pricing_mode = 'vr'`),
+        labItem: await id(`SELECT id FROM price_list_items WHERE pricing_mode = 'fixed'`),
+      };
+    } finally {
+      await c.query('ROLLBACK');
+    }
+  }
+  const a = await pricingIds(ctxA);
+  const b = await pricingIds(ctxB);
+  const complete = (x) => Object.values(x).every(Boolean);
+  results.push({ pass: complete(a) && complete(b), name: 'aranceles: precondición, hay categoría, prestaciones, aranceles e ítems en A y en B (vistos con su propio contexto)', outcome: `A=${complete(a) ? 'sí' : 'no'} B=${complete(b) ? 'sí' : 'no'}` });
+
+  if (complete(a) && complete(b)) {
+    a.services = a.clinical;
+    b.services = b.clinical;
+    // INSERT por tabla; cada caso cambia solo lo que quiere romper
+    const insertCategory = (clinic, name = 'QA RLS nueva') => [
+      `INSERT INTO service_categories (clinic_id, name) VALUES ($1, $2)`, [clinic, name]];
+    const insertService = (clinic, category, createdBy) => [
+      `INSERT INTO services (clinic_id, category_id, name, kind, created_by) VALUES ($1, $2, 'QA RLS nueva', 'clinical', $3)`,
+      [clinic, category, createdBy]];
+    const insertList = (clinic, professional, isDefault = false) => [
+      `INSERT INTO price_lists (clinic_id, name, professional_id, is_default) VALUES ($1, 'QA RLS nuevo', $2, $3)`,
+      [clinic, professional, isDefault]];
+    const insertItem = (clinic, list, service, mode = 'fixed') => [
+      `INSERT INTO price_list_items (clinic_id, price_list_id, service_id, pricing_mode, price_clp, vr_units)
+       VALUES ($1, $2, $3, $4::pricing_mode, $5, $6)`,
+      [clinic, list, service, mode, mode === 'fixed' ? 1 : null, mode === 'vr' ? 1 : null]];
+
+    // Por tabla: INSERT en B con datos coherentes de B, INSERT propio válido, columna
+    // editable y columnas sin GRANT UPDATE con un valor del tipo correcto
+    const uuid = 'gen_random_uuid()';
+    const common = [['id', uuid], ['clinic_id', `'${B}'`], ['created_at', 'now()'], ['updated_at', 'now()']];
+    const tables = [
+      {
+        t: 'service_categories', intoB: insertCategory(B), own: insertCategory(A),
+        edit: `name = 'QA RLS editada'`, locked: common,
+      },
+      {
+        t: 'services', intoB: insertService(B, b.service_categories, B_ADMIN),
+        own: insertService(A, a.service_categories, A_ADMIN),
+        edit: `name = 'QA RLS editada'`,
+        locked: [...common, ['kind', `'laboratory'`], ['created_by', `'${A_RECEP}'`]],
+      },
+      {
+        t: 'price_lists', intoB: insertList(B, B_DENTIST), own: insertList(A, A_DENTIST),
+        edit: `name = 'QA RLS editado'`, locked: [...common, ['professional_id', 'NULL']],
+      },
+      {
+        t: 'price_list_items', intoB: insertItem(B, b.clinicList, b.clinical), own: insertItem(A, a.clinicList, a.clinical),
+        edit: 'vr_units = 2',
+        locked: [...common, ['price_list_id', `'${a.clinicList}'`], ['service_id', `'${a.lab}'`]],
+      },
+    ];
+    for (const { t, intoB, own, edit, locked } of tables) {
+      await check(c, `${t} sin contexto: count(*) → 0`, null, `SELECT count(*) n FROM ${t}`, [], zero);
+      await check(c, `${t} A: SELECT de B (por clinic_id) → 0`, ctxA, `SELECT count(*) n FROM ${t} WHERE clinic_id = $1`, [B], zero);
+      await check(c, `${t} A: SELECT de B (por id) → 0`, ctxA, `SELECT count(*) n FROM ${t} WHERE id = $1`, [b[t]], zero);
+      await check(c, `${t} A: solo se ven filas de A (control)`, ctxA, `SELECT DISTINCT clinic_id FROM ${t}`, [],
+        (o) => oneRow(o) && o.rows[0].clinic_id === A);
+      await check(c, `${t} B: no ve la fila de A`, ctxB, `SELECT count(*) n FROM ${t} WHERE id = $1`, [a[t]], zero);
+
+      await check(c, `${t} A: INSERT con clinic_id = B → RLS 42501`, ctxA, ...intoB, rlsViolation);
+      await check(c, `${t} sin contexto: INSERT en A → RLS 42501`, null, ...own, rlsViolation);
+      await check(c, `${t} A: INSERT propio → 1 fila (control, dentro del ROLLBACK)`, ctxA, ...own, oneRow);
+
+      await check(c, `${t} A: UPDATE de B (por id) → 0 filas`, ctxA, `UPDATE ${t} SET ${edit} WHERE id = $1`, [b[t]], noRows);
+      await check(c, `${t} A: UPDATE de B (por clinic_id) → 0 filas`, ctxA, `UPDATE ${t} SET ${edit} WHERE clinic_id = $1`, [B], noRows);
+      await check(c, `${t} A: UPDATE de la propia → 1 fila (control)`, ctxA, `UPDATE ${t} SET ${edit} WHERE id = $1`, [a[t]], oneRow);
+      for (const [col, value] of locked) {
+        await check(c, `${t} A: UPDATE SET ${col} de la propia → 42501 por falta de permiso`, ctxA,
+          `UPDATE ${t} SET ${col} = ${value} WHERE id = $1`, [a[t]], noPermission);
+      }
+
+      const canDelete = t === 'price_list_items';
+      await check(c, `${t} A: DELETE de la propia → ${canDelete ? '1 fila (permitido, dentro del ROLLBACK)' : '42501'}`, ctxA,
+        `DELETE FROM ${t} WHERE id = $1`, [a[t]], canDelete ? oneRow : noPermission);
+      await check(c, `${t} A: DELETE de B → ${canDelete ? '0 filas' : '42501'}`, ctxA,
+        `DELETE FROM ${t} WHERE clinic_id = $1`, [B], canDelete ? noRows : noPermission);
+      await check(c, `${t} sin contexto: DELETE de todo → ${canDelete ? '0 filas' : '42501'}`, null,
+        `DELETE FROM ${t}`, [], canDelete ? noRows : noPermission);
+      await check(c, `${t}: TRUNCATE → 42501`, ctxA, `TRUNCATE ${t} CASCADE`, [], noPermission);
+
+      await check(c, `${t}: RLS activado y forzado en el catálogo`, null,
+        `SELECT relrowsecurity AND relforcerowsecurity AS ok FROM pg_class WHERE oid = $1::regclass`, [`public.${t}`],
+        (o) => oneRow(o) && o.rows[0].ok === true);
+      await check(c, `${t}: ALTER TABLE NO FORCE ROW LEVEL SECURITY → 42501 (no es dueño)`, null,
+        `ALTER TABLE ${t} NO FORCE ROW LEVEL SECURITY`, [], notOwner);
+      await check(c, `${t}: ALTER TABLE DISABLE ROW LEVEL SECURITY → 42501 (no es dueño)`, null,
+        `ALTER TABLE ${t} DISABLE ROW LEVEL SECURITY`, [], notOwner);
+    }
+
+    // FKs compuestas: una fila de A no puede apuntar a nada de B
+    await check(c, 'services A: categoría de B → 23503', ctxA, ...insertService(A, b.service_categories, A_ADMIN), code('23503'));
+    await check(c, 'services A: autor de B → 23503', ctxA, ...insertService(A, a.service_categories, B_ADMIN), code('23503'));
+    await check(c, 'services A: UPDATE a una categoría de B → 23503', ctxA,
+      `UPDATE services SET category_id = $1 WHERE id = $2`, [b.service_categories, a.clinical], code('23503'));
+    await check(c, 'price_lists A: profesional de B → 23503', ctxA, ...insertList(A, B_DENTIST), code('23503'));
+    await check(c, 'price_list_items A: arancel de B → 23503', ctxA, ...insertItem(A, b.clinicList, a.clinical), code('23503'));
+    await check(c, 'price_list_items A: prestación de B → 23503', ctxA, ...insertItem(A, a.clinicList, b.clinical), code('23503'));
+
+    // Laboratorio por V.R. (trigger price_list_items_laboratory)
+    await check(c, 'price_list_items A: INSERT de laboratorio por V.R. → 23514', ctxA,
+      ...insertItem(A, a.clinicList, a.lab, 'vr'), (o) => code('23514')(o) && o.msg.includes('laboratorio'));
+    await check(c, 'price_list_items A: UPDATE de laboratorio a V.R. → 23514', ctxA,
+      `UPDATE price_list_items SET pricing_mode = 'vr', price_clp = NULL, vr_units = 1 WHERE id = $1`, [a.labItem],
+      (o) => code('23514')(o) && o.msg.includes('laboratorio'));
+
+    // Un solo por defecto por ámbito
+    await check(c, 'price_lists A: segundo por defecto de la clínica → 23505', ctxA, ...insertList(A, null, true), code('23505'));
+    await check(c, 'price_lists A: segundo por defecto del mismo profesional → 23505', ctxA,
+      `INSERT INTO price_lists (clinic_id, name, professional_id, is_default)
+       VALUES ($1, 'QA RLS 1', $2, true), ($1, 'QA RLS 2', $2, true)`, [A, A_DENTIST], code('23505'));
+
+    // La app no siembra clínicas
+    for (const [who, clinic] of [['propia', A], ['de B', B]]) {
+      await check(c, `create_clinic_pricing_defaults sobre la clínica ${who} → 42501`, ctxA,
+        `SELECT create_clinic_pricing_defaults($1)`, [clinic],
+        (o) => denied(o) && o.msg.startsWith('permission denied for function '));
+    }
   }
 
   await c.end();

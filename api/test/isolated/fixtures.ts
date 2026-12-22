@@ -83,6 +83,33 @@ export const USERS = {
     clinicId: CLINIC_A.id,
     role: 'assistant',
   },
+  /** Dentista de A dedicado a la suite de aranceles */
+  aDentist1: {
+    id: 'a0a00000-0000-4000-8000-000000000005',
+    email: 'qa.a.dentist1@omnisalud.test',
+    password: 'Fixture-A-Dent1-2026!',
+    fullName: 'QA Dentista A 1',
+    clinicId: CLINIC_A.id,
+    role: 'dentist',
+  },
+  /** Segundo dentista de A: sus aranceles no los debe ver aDentist1 */
+  aDentist2: {
+    id: 'a0a00000-0000-4000-8000-000000000006',
+    email: 'qa.a.dentist2@omnisalud.test',
+    password: 'Fixture-A-Dent2-2026!',
+    fullName: 'QA Dentista A 2',
+    clinicId: CLINIC_A.id,
+    role: 'dentist',
+  },
+  /** Dentista de B */
+  bDentist: {
+    id: 'b0b00000-0000-4000-8000-000000000003',
+    email: 'qa.b.dentist@omnisalud.test',
+    password: 'Fixture-B-Dent-2026!',
+    fullName: 'QA Dentista B',
+    clinicId: CLINIC_B.id,
+    role: 'dentist',
+  },
   /** Admin de B */
   bAdmin: {
     id: 'b0b00000-0000-4000-8000-000000000001',
@@ -193,7 +220,7 @@ export async function seedFixtures(): Promise<void> {
         `INSERT INTO clinics (id, name, slug, status) VALUES ($1, $2, $3, 'active')
          ON CONFLICT (id) DO UPDATE SET
            name = EXCLUDED.name, slug = EXCLUDED.slug, status = EXCLUDED.status,
-           trial_ends_at = NULL`,
+           trial_ends_at = NULL, timezone = DEFAULT`,
         [clinic.id, clinic.name, clinic.slug],
       );
     }
@@ -224,7 +251,8 @@ export async function seedFixtures(): Promise<void> {
 export async function restoreFixtureState(): Promise<void> {
   await withOwner(async (c) => {
     await c.query(
-      `UPDATE clinics SET status = 'active', trial_ends_at = NULL WHERE id = ANY($1::uuid[])`,
+      `UPDATE clinics SET status = 'active', trial_ends_at = NULL, timezone = DEFAULT
+       WHERE id = ANY($1::uuid[])`,
       [CLINIC_IDS],
     );
     await c.query(`UPDATE users SET is_active = true WHERE id = ANY($1::uuid[])`, [USER_IDS]);
@@ -268,6 +296,82 @@ export async function setClinicStatus(
       [clinicId, status, trialEndsAt],
     );
     if (r.rowCount !== 1) throw new Error('[fixtures] clínica no encontrada');
+  });
+}
+
+/** Cambia la zona horaria de una clínica de las fixtures (restoreFixtureState la repone) */
+export async function setClinicTimezone(clinicId: string, timezone: string): Promise<void> {
+  if (!CLINIC_IDS.some((id) => id === clinicId)) {
+    throw new Error('[fixtures] solo se pueden modificar clínicas de las fixtures');
+  }
+  await withOwner(async (c) => {
+    const r = await c.query(`UPDATE clinics SET timezone = $2 WHERE id = $1`, [clinicId, timezone]);
+    if (r.rowCount !== 1) throw new Error('[fixtures] clínica no encontrada');
+  });
+}
+
+/** Tablas de aranceles, en orden de borrado (los ítems primero, las categorías al final) */
+const PRICING_TABLES = ['price_list_items', 'price_lists', 'services', 'service_categories'] as const;
+export type PricingTable = (typeof PRICING_TABLES)[number];
+export type PricingRows = Record<PricingTable, Record<string, unknown>[]>;
+
+/**
+ * Deja los aranceles de A y B como en una clínica recién creada: borra todo y vuelve a
+ * sembrar con la misma función que usa el trigger clinics_seed_pricing (15 categorías y
+ * 'Arancel base'). Los ids cambian en cada llamada.
+ */
+export async function resetPricing(): Promise<void> {
+  await withOwner(async (c) => {
+    for (const table of PRICING_TABLES) {
+      await c.query(`DELETE FROM ${table} WHERE clinic_id = ANY($1::uuid[])`, [CLINIC_IDS]);
+    }
+    for (const id of CLINIC_IDS) await c.query('SELECT create_clinic_pricing_defaults($1)', [id]);
+  });
+}
+
+/**
+ * Sobre el estado inicial, agrega en A y en B lo que necesita rls-check.cjs: una prestación
+ * clínica y una de laboratorio, un arancel del dentista con V.R., y un ítem por V.R. y otro
+ * fijo de laboratorio en él.
+ */
+export async function seedPricingSample(): Promise<void> {
+  await withOwner(async (c) => {
+    for (const u of [USERS.aDentist1, USERS.bDentist]) {
+      const one = async (sql: string, params: unknown[]): Promise<string> =>
+        (await c.query<{ id: string }>(sql, params)).rows[0].id;
+      const category = await one(
+        `SELECT id FROM service_categories WHERE clinic_id = $1 ORDER BY sort_order LIMIT 1`, [u.clinicId],
+      );
+      const service = (name: string, kind: string) => one(
+        `INSERT INTO services (clinic_id, category_id, name, kind, created_by)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id`, [u.clinicId, category, name, kind, u.id],
+      );
+      const clinical = await service('QA RLS clínica', 'clinical');
+      const laboratory = await service('QA RLS laboratorio', 'laboratory');
+      const list = await one(
+        `INSERT INTO price_lists (clinic_id, name, professional_id, vr_value_clp)
+         VALUES ($1, 'QA RLS arancel', $2, 1000) RETURNING id`, [u.clinicId, u.id],
+      );
+      await c.query(
+        `INSERT INTO price_list_items (clinic_id, price_list_id, service_id, pricing_mode, price_clp, vr_units)
+         VALUES ($1, $2, $3, 'vr', NULL, 1.5), ($1, $2, $4, 'fixed', 5000, NULL)`,
+        [u.clinicId, list, clinical, laboratory],
+      );
+    }
+  });
+}
+
+/** Solo lectura: todas las filas de aranceles de una clínica, para comparar antes/después */
+export async function readPricingRows(clinicId: string): Promise<PricingRows> {
+  return withOwner(async (c) => {
+    const out: PricingRows = { price_list_items: [], price_lists: [], services: [], service_categories: [] };
+    for (const table of PRICING_TABLES) {
+      const r = await c.query<Record<string, unknown>>(
+        `SELECT * FROM ${table} WHERE clinic_id = $1 ORDER BY id`, [clinicId],
+      );
+      out[table] = r.rows;
+    }
+    return out;
   });
 }
 
@@ -325,22 +429,27 @@ export async function setMemberRole(userId: string, role: FixtureRole): Promise<
 }
 
 /**
- * Provoca un error REAL de Postgres en la consulta que la API haga sobre
- * clinic_members mientras corre `trigger`, sin cambiar esquema ni datos:
- * 1. el dueño toma LOCK ACCESS EXCLUSIVE sobre clinic_members (en omnisalud_test);
+ * Provoca un error REAL de Postgres en la consulta que la API haga sobre `table`
+ * (clinic_members: la del guard) mientras corre `trigger`, sin cambiar esquema ni datos:
+ * 1. el dueño toma LOCK ACCESS EXCLUSIVE sobre la tabla (en omnisalud_test);
  * 2. se lanza `trigger` (un request a la API), cuya consulta queda esperando el lock;
- * 3. se termina SOLO ese backend: rol omnisalud_app, base omnisalud_test, esperando
- *    un lock que tiene esta conexión (pg_blocking_pids). Postgres le responde 57P01;
+ * 3. se interrumpe SOLO ese backend: rol omnisalud_app, base omnisalud_test, esperando
+ *    un lock que tiene esta conexión (pg_blocking_pids). mode 'terminate' corta la
+ *    conexión (57P01); 'cancel' solo cancela la consulta (57014) y la conexión sigue;
  * 4. ROLLBACK: el lock se suelta y no queda ningún cambio.
- * Devuelve lo que devuelva `trigger` y cuántos backends se terminaron (debe ser 1).
+ * Devuelve lo que devuelva `trigger` y cuántos backends se interrumpieron (debe ser 1).
  */
 export async function withAppQueryKilled<T>(
   trigger: () => Promise<T>,
+  { table = 'clinic_members', mode = 'terminate' }: {
+    table?: 'clinic_members' | 'services'; mode?: 'terminate' | 'cancel';
+  } = {},
 ): Promise<{ result: T; terminated: number }> {
+  const interrupt = mode === 'cancel' ? 'pg_cancel_backend' : 'pg_terminate_backend';
   const owner = await connectOwner();
   try {
     await owner.query('BEGIN');
-    await owner.query('LOCK TABLE clinic_members IN ACCESS EXCLUSIVE MODE');
+    await owner.query(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`);
     const ownerPid = (await owner.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid;
 
     const pending = trigger();
@@ -349,7 +458,7 @@ export async function withAppQueryKilled<T>(
       await new Promise((r) => setTimeout(r, 50));
       // Consulta de catálogo, no toca la tabla bloqueada
       const { rows } = await owner.query<{ ok: boolean }>(
-        `SELECT pg_terminate_backend(pid) AS ok
+        `SELECT ${interrupt}(pid) AS ok
          FROM pg_stat_activity
          WHERE datname = $1 AND usename = 'omnisalud_app'
            AND $2::int = ANY(pg_blocking_pids(pid))`,
@@ -371,13 +480,16 @@ export async function withAppQueryKilled<T>(
  *    sus FKs a clinics, users y la compuesta (clinic_id, created_by) → clinic_members;
  * 2. asignaciones a sucursales (FKs a clinic_members y a branches) y luego sucursales,
  *    incluidas las que crean los tests vía API;
- * 3. membresías de las clínicas A/B o de los usuarios fixture;
- * 4. usuarios y clínicas.
+ * 3. aranceles: ítems, aranceles, prestaciones y categorías (los siembra un trigger al
+ *    crear la clínica y los crean los tests). Antes que las membresías, por las FKs de
+ *    services.created_by y price_lists.professional_id;
+ * 4. membresías de las clínicas A/B o de los usuarios fixture;
+ * 5. usuarios y clínicas.
  * Si en el futuro hay más tablas con FK a clinics/users, agregar aquí su limpieza
  * (siempre filtrando por clinic_id IN (A, B)) antes de borrar membresías y clínicas.
  *
- * DEPENDENCIA: patients, branches y member_branches tienen FORCE ROW LEVEL SECURITY y
- * sus políticas son solo TO omnisalud_app, así que un dueño NO superusuario no vería ni
+ * DEPENDENCIA: patients, branches, member_branches y las cuatro tablas de aranceles tienen
+ * FORCE ROW LEVEL SECURITY y sus políticas son solo TO omnisalud_app, así que un dueño NO superusuario no vería ni
  * borraría ninguna fila (el DELETE afectaría 0 filas sin error y luego fallaría la FK al
  * borrar membresías o clínicas). Hoy funciona porque omnisalud_owner es superusuario en
  * dev y los superusuarios ignoran RLS. Plan futuro (I-3, no implementado): un rol de
@@ -397,6 +509,7 @@ export async function cleanupFixtures(): Promise<void> {
       { table: 'patients', ...ofClinic },
       { table: 'member_branches', ...ofClinicOrUser },
       { table: 'branches', ...ofClinic },
+      ...PRICING_TABLES.map((table) => ({ table, ...ofClinic })),
       { table: 'clinic_members', ...ofClinicOrUser },
       { table: 'users', where: 'id = ANY($1::uuid[])', params: [USER_IDS] },
       { table: 'clinics', where: 'id = ANY($1::uuid[])', params: [CLINIC_IDS] },
