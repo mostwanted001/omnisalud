@@ -3,7 +3,8 @@ import { Component, ElementRef, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Observable, catchError, debounceTime, distinctUntilChanged, map, of, switchMap } from 'rxjs';
+import { Observable, catchError, debounceTime, distinctUntilChanged, forkJoin, map, of, switchMap } from 'rxjs';
+import { AuthService } from '../../../core/auth/auth.service';
 import { ageFrom } from '../../../shared/format';
 import { formatRutInput, isValidRut, normalizeRut } from '../../../shared/rut';
 import { notFutureDate, rutValidator, todayISO } from '../../../shared/validators';
@@ -14,6 +15,7 @@ import { PatientsService } from '../patients.service';
 
 const GUARDIAN_FIELDS = ['guardianName', 'guardianDocument', 'guardianPhone', 'guardianRelationship'] as const;
 type LoadState = 'loading' | 'ready' | 'notfound' | 'error';
+type DuplicateMatch = { patient: PatientListItem; archived: boolean };
 
 @Component({
   selector: 'app-patient-new',
@@ -26,6 +28,7 @@ export class PatientNew {
   private readonly api = inject(PatientsService);
   private readonly router = inject(Router);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly auth = inject(AuthService);
 
   /** Si viene :id en la ruta, estamos editando */
   readonly patientId = inject(ActivatedRoute).snapshot.paramMap.get('id');
@@ -37,7 +40,10 @@ export class PatientNew {
   readonly saving = signal(false);
   readonly submitted = signal(false);
   readonly serverError = signal<string | null>(null);
-  readonly duplicate = signal<PatientListItem | null>(null);
+
+  readonly isAdmin = computed(() => this.auth.session()?.role === 'admin');
+  readonly duplicate = signal<DuplicateMatch | null>(null);
+  readonly restoring = signal(false);
   readonly guardianManual = signal(false);
   private saved = false;
 
@@ -86,21 +92,30 @@ export class PatientNew {
       doc.setValue('');
     });
 
-    // Aviso de duplicado en vivo (excluye al mismo paciente cuando editamos)
-    doc.valueChanges.pipe(
-      debounceTime(400),
-      map(() => this.normalizedDocument()),
-      distinctUntilChanged(),
-      switchMap((value) => !value ? of(null) :
-        this.api.list({ q: value, limit: 5 }).pipe(
-          map((r) => r.items.find((p) =>
-            p.id !== this.patientId &&
-            p.documentType === this.form.controls.documentType.value &&
-            p.documentNumber === value) ?? null),
-          catchError(() => of(null)),
-        )),
-      takeUntilDestroyed(),
-    ).subscribe((p) => this.duplicate.set(p));
+       // Aviso de duplicado en vivo: busca en activos y archivados (excluye al mismo paciente al editar)
+       doc.valueChanges.pipe(
+        debounceTime(400),
+        map(() => this.normalizedDocument()),
+        distinctUntilChanged(),
+        switchMap((value) => {
+          if (!value) return of(null);
+          const type = this.form.controls.documentType.value;
+          const match = (items: PatientListItem[]) =>
+            items.find((p) => p.id !== this.patientId && p.documentType === type && p.documentNumber === value) ?? null;
+
+          return forkJoin({
+            active: this.api.list({ q: value, limit: 5 }).pipe(map((r) => match(r.items))),
+            archived: this.api.list({ q: value, limit: 5, archived: true }).pipe(map((r) => match(r.items))),
+          }).pipe(
+            map(({ active, archived }): DuplicateMatch | null =>
+              active ? { patient: active, archived: false }
+              : archived ? { patient: archived, archived: true }
+              : null),
+            catchError(() => of(null)),
+          );
+        }),
+        takeUntilDestroyed(),
+      ).subscribe((d) => this.duplicate.set(d));
 
     if (this.patientId) this.load(this.patientId);
   }
@@ -220,7 +235,7 @@ export class PatientNew {
       error: (e: HttpErrorResponse) => {
         this.saving.set(false);
         this.serverError.set(
-          e.status === 409 ? 'Ya existe un paciente con ese documento en tu clínica.'
+          e.status === 409 ? 'Ya existe un paciente con ese documento en tu clínica (puede estar archivado).'
           : e.status === 404 ? 'Este paciente ya no existe o no pertenece a tu clínica.'
           : e.status === 400 ? 'Revisa los datos ingresados.'
           : 'No pudimos guardar el paciente. Inténtalo de nuevo.',
@@ -228,6 +243,24 @@ export class PatientNew {
       },
     });
   }
+
+    /** Restaura al paciente archivado que tiene este documento y abre su ficha (solo admin). */
+    restoreDuplicate(): void {
+      const d = this.duplicate();
+      if (!d?.archived || !this.isAdmin() || this.restoring()) return;
+
+      this.restoring.set(true);
+      this.api.unarchive(d.patient.id).subscribe({
+        next: () => {
+          this.saved = true; // no preguntar por cambios sin guardar al salir
+          void this.router.navigate(['/pacientes', d.patient.id]);
+        },
+        error: () => {
+          this.restoring.set(false);
+          this.serverError.set('No pudimos restaurar al paciente. Inténtalo de nuevo.');
+        },
+      });
+    }
 
   /** Alta: solo los campos con valor */
   private toPayload(): CreatePatientDto {

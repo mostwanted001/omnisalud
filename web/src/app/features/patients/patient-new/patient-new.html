@@ -55,9 +55,25 @@
           </p>
         }
         @if (duplicate(); as d) {
-          <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-accent/40 bg-accent/10 px-3 py-2 text-sm text-ink">
-            <span>Este documento ya pertenece a <strong>{{ d.firstName }} {{ d.lastName }}</strong> (ficha #{{ d.internalNumber }}).</span>
-            <a [routerLink]="['/pacientes', d.id]" class="font-medium text-primary hover:underline">Ver ficha</a>
+          <div class="rounded-lg border px-4 py-3 text-sm" role="alert"
+               [class]="d.archived ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-danger/20 bg-danger/5 text-danger'">
+            @if (!d.archived) {
+              Ya existe un paciente con este documento:
+              <a [routerLink]="['/pacientes', d.patient.id]" class="font-semibold underline">{{ d.patient.firstName }} {{ d.patient.lastName }}</a>.
+            } @else {
+              <p>
+                Este documento pertenece a <strong>{{ d.patient.firstName }} {{ d.patient.lastName }}</strong>,
+                un paciente <strong>archivado</strong>. En vez de crear uno nuevo, restáuralo para conservar su historial.
+              </p>
+              @if (isAdmin()) {
+                <button type="button" (click)="restoreDuplicate()" [disabled]="restoring()"
+                        class="mt-2 rounded-lg bg-amber-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-60">
+                  {{ restoring() ? 'Restaurando…' : 'Restaurar paciente' }}
+                </button>
+              } @else {
+                <p class="mt-1">Pídele a un administrador que lo restaure.</p>
+              }
+            }
           </div>
         }
       </div>
