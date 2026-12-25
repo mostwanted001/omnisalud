@@ -1306,14 +1306,14 @@ describe.each(['CaptureLogger', 'ConsoleLogger'])('Aranceles (e2e) - logs con %s
     expectClean(text);
   });
 
-  it('búsqueda ?q= con 500 real de Postgres: la excepción trae el texto, el log no', async () => {
+  // cancel: Postgres aborta la consulta. terminate: corta la conexión (OMNI-56)
+  it.each([['cancel', '57014'], ['terminate', '57P01']] as const)('búsqueda ?q= con 500 real de Postgres (%s): la excepción trae el texto, el log no', async (mode, pgCode) => {
     const q = sentinel();
     const before = seen.length;
     const text = await capture(async () => {
       const { result, terminated } = await withAppQueryKilled(
         () => send(() => app, tokenOf(() => app, USERS.aAdmin), ['get', search(q)]),
-        // 'terminate' aquí bota el proceso: ver el describe de conexión cortada, al final
-        { table: 'services', mode: 'cancel' },
+        { table: 'services', mode },
       );
       expect(terminated).toBe(1);
       expect(result.status).toBe(500);
@@ -1321,7 +1321,8 @@ describe.each(['CaptureLogger', 'ConsoleLogger'])('Aranceles (e2e) - logs con %s
     });
     expect(seen).toHaveLength(before + 1);
     expect((seen[before] as Error).message).toContain(q); // no pasa en vacío
-    expect(text).toMatch(/GET \/services 500 pg=57014 rid=/);
+    expect(text).toContain(`GET /services 500 pg=${pgCode} rid=`);
+    if (mode === 'terminate') expect(text).toMatch(/Conexión a Postgres perdida code=\S+/);
     expectClean(text);
     // La conexión y el pool siguen sirviendo
     await as(() => app, USERS.aAdmin).get('/services');
@@ -1356,15 +1357,12 @@ describe.each(['CaptureLogger', 'ConsoleLogger'])('Aranceles (e2e) - logs con %s
   });
 });
 
-// BUG ABIERTO (DatabaseService, anterior a OMNI-53): si Postgres corta la conexión durante
-// withClinic (reinicio, pg_terminate_backend), el cliente emite 'error' sin que nadie
-// escuche y Node termina el proceso de la API. Reproducirlo de verdad botaría a jest, así
-// que se comprueba la causa: que haya quien escuche. it.failing: pasa mientras el bug
-// exista y FALLA cuando se corrija; entonces hay que cambiarlo por it.
+// OMNI-56: si Postgres corta la conexión durante withClinic (reinicio, pg_terminate_backend),
+// el cliente emite 'error'. Si nadie escucha, Node termina el proceso de la API.
 describe('Aranceles (e2e) - conexión cortada por Postgres', () => {
   const app = useApp();
 
-  it.failing('la conexión en uso por withClinic y el pool tienen quien escuche sus errores', async () => {
+  it('la conexión en uso por withClinic y el pool tienen quien escuche sus errores', async () => {
     const u = USERS.aAdmin;
     const connect = jest.spyOn(Pool.prototype, 'connect');
     let listeners: number[] = [];
