@@ -5,3 +5,4 @@ export * from './patients';
 export * from './clinics';
 export * from './branches';
 export * from './services';
+export * from './scheduling';

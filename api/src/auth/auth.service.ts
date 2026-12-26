@@ -98,6 +98,7 @@ export class AuthService {
         slug: clinics.slug,
         status: clinics.status,
         trialEndsAt: clinics.trialEndsAt,
+        timezone: clinics.timezone,
       })
       .from(clinics)
       .where(eq(clinics.id, ctx.clinicId))

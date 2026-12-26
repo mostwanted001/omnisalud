@@ -11,6 +11,8 @@ import { RolesGuard } from './auth/roles.guard';
 import { PatientsModule } from './patients/patients.module';
 import { BranchesModule } from './branches/branches.module';
 import { PricingModule } from './pricing/pricing.module';
+import { MembersModule } from './members/members.module';
+import { SchedulingModule } from './scheduling/scheduling.module';
 
 @Module({
   imports: [
@@ -21,6 +23,8 @@ import { PricingModule } from './pricing/pricing.module';
     PatientsModule,
     BranchesModule,
     PricingModule,
+    MembersModule,
+    SchedulingModule,
   ],
   controllers: [HealthController],
   // Guards globales, todos aquí para que el orden sea explícito (se ejecutan en este orden):

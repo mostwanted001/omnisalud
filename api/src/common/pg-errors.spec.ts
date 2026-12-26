@@ -1,4 +1,4 @@
-import { findPgError, isUniqueViolation } from './pg-errors';
+import { findPgError, isExclusionViolation, isUniqueViolation } from './pg-errors';
 
 describe('pg-errors', () => {
   it('encuentra code y constraint en la cadena de cause (DrizzleQueryError → pg)', () => {
@@ -14,6 +14,13 @@ describe('pg-errors', () => {
     const check = { cause: { code: '23514', constraint: 'patients_documento_unico' } };
     expect(isUniqueViolation(other, 'patients_documento_unico')).toBe(false);
     expect(isUniqueViolation(check, 'patients_documento_unico')).toBe(false);
+  });
+
+  it('isExclusionViolation: solo 23P01 sobre esa constraint', () => {
+    const of = (code: string, constraint: string) => ({ cause: { code, constraint } });
+    expect(isExclusionViolation(of('23P01', 'sin_cruce'), 'sin_cruce')).toBe(true);
+    expect(isExclusionViolation(of('23P01', 'otra'), 'sin_cruce')).toBe(false);
+    expect(isExclusionViolation(of('23505', 'sin_cruce'), 'sin_cruce')).toBe(false);
   });
 
   it('sin código de Postgres → undefined', () => {

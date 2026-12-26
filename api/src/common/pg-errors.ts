@@ -20,6 +20,12 @@ export function findPgError(err: unknown): PgErrorInfo | undefined {
   return undefined;
 }
 
+/** true solo si es un 23P01 (exclusion_violation) sobre la constraint indicada */
+export function isExclusionViolation(err: unknown, constraint: string): boolean {
+  const pg = findPgError(err);
+  return pg?.code === '23P01' && pg.constraint === constraint;
+}
+
 /** true solo si es un 23505 (unique_violation) sobre la constraint indicada */
 export function isUniqueViolation(err: unknown, constraint: string): boolean {
   const pg = findPgError(err);

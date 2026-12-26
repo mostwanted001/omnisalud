@@ -22,4 +22,6 @@ export interface SessionClinic {
   slug: string;
   status: ClinicStatus;
   trialEndsAt: string | null; // ISO 8601
+  /** Zona IANA (p. ej. America/Santiago): la agenda se muestra en la hora de la clínica */
+  timezone: string;
 }

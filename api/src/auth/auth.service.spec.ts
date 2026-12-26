@@ -33,10 +33,11 @@ function makeDb(foundUser: FoundUser | undefined, clinics: object[] = [], clinic
   return { db, execute, queries };
 }
 
-// Filas de la sesión: clínica (id, name, slug, status, trial_ends_at) y sucursales (id, name, is_main)
+// Filas de la sesión: clínica (id, name, slug, status, trial_ends_at, timezone) y sucursales
+// (id, name, is_main)
 const BRANCH_ID = '33333333-3333-4333-8333-333333333333';
 const clinicRow = (status = 'active', trialEndsAt: string | null = null): Rows => [
-  [CLINIC_ID, 'Clínica Ficticia', 'ficticia', status, trialEndsAt],
+  [CLINIC_ID, 'Clínica Ficticia', 'ficticia', status, trialEndsAt, 'America/Santiago'],
 ];
 const branchRows: Rows = [[BRANCH_ID, 'Casa matriz', true]];
 
@@ -88,6 +89,7 @@ describe('AuthService.login', () => {
       user: { id: USER_ID, fullName: 'Usuaria de Prueba' },
       clinic: {
         id: CLINIC_ID, name: 'Clínica Ficticia', slug: 'ficticia', status: 'active', trialEndsAt: null,
+        timezone: 'America/Santiago',
       },
       branches: [{ id: BRANCH_ID, name: 'Casa matriz', isMain: true }],
       role: 'dentist',
@@ -181,7 +183,7 @@ describe('AuthService.me', () => {
       role: 'admin',
       clinic: {
         id: CLINIC_ID, name: 'Clínica Ficticia', slug: 'ficticia', status: 'trial',
-        trialEndsAt: '2027-01-15T03:00:00.000Z',
+        trialEndsAt: '2027-01-15T03:00:00.000Z', timezone: 'America/Santiago',
       },
       branches: [{ id: BRANCH_ID, name: 'Casa matriz', isMain: true }],
     });
