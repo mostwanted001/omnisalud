@@ -3,18 +3,15 @@ import { BadRequestException, type ArgumentMetadata } from '@nestjs/common';
 import { PATIENT_LIMITS } from '../../../../shared/src/patients';
 import { createValidationPipe } from '../../app.setup';
 import { CreatePatientDto } from './create-patient.dto';
-import { ListPatientsQueryDto } from './list-patients-query.dto';
 import { SearchPatientsDto } from './search-patients.dto';
 import { UpdatePatientDto } from './update-patient.dto';
 
 const pipe = createValidationPipe();
 const body = (metatype: ArgumentMetadata['metatype']): ArgumentMetadata => ({ type: 'body', metatype });
-const query: ArgumentMetadata = { type: 'query', metatype: ListPatientsQueryDto };
 
 const createDto = (v: object) => pipe.transform(v, body(CreatePatientDto)) as Promise<CreatePatientDto>;
 const updateDto = (v: object) => pipe.transform(v, body(UpdatePatientDto)) as Promise<UpdatePatientDto>;
 const searchDto = (v: unknown) => pipe.transform(v, body(SearchPatientsDto)) as Promise<SearchPatientsDto>;
-const listQuery = (v: object) => pipe.transform(v, query) as Promise<ListPatientsQueryDto>;
 
 /** Corazón + selector de variación: se ve como uno, pero son 2 code points */
 const HEART = String.fromCodePoint(0x2764, 0xfe0f);
@@ -215,35 +212,5 @@ describe('SearchPatientsDto', () => {
     ['campo desconocido', { clinicId: 'x' }],
   ])('400: %s', async (_label, v) => {
     await expect(searchDto(v)).rejects.toBeInstanceOf(BadRequestException);
-  });
-});
-
-describe('ListPatientsQueryDto', () => {
-  it('valores por defecto', async () => {
-    const q = await listQuery({});
-    expect(q).toMatchObject({ page: 1, limit: 20, archived: false });
-    expect(q.q).toBeUndefined();
-  });
-
-  it('convierte los textos de la query', async () => {
-    const q = await listQuery({ q: '  pérez ', page: '3', limit: '50', archived: 'true' });
-    expect(q).toMatchObject({ q: 'pérez', page: 3, limit: 50, archived: true });
-  });
-
-  it.each([
-    ['limit 0', { limit: '0' }],
-    ['limit 51', { limit: '51' }],
-    ['page 0', { page: '0' }],
-    ['page no entero', { page: '1.5' }],
-    ['page texto', { page: 'abc' }],
-    ['archived distinto de true/false', { archived: 'yes' }],
-    ['q de 101 caracteres', { q: 'a'.repeat(101) }],
-    ['q con \\u0000', { q: 'pé\u0000rez' }],
-    ['q con salto de línea', { q: 'pérez\nsoto' }],
-    ['q de 100 corazones (200 code points)', { q: HEART.repeat(100) }],
-    ['q repetido (array)', { q: ['a', 'b'] }],
-    ['parámetro desconocido', { clinicId: 'x' }],
-  ])('400: %s', async (_label, v) => {
-    await expect(listQuery(v)).rejects.toBeInstanceOf(BadRequestException);
   });
 });

@@ -9,8 +9,8 @@ import { Text, trim } from '../../common/dto-fields';
 const Optional = () => ValidateIf((_o: object, v: unknown) => v !== undefined);
 
 /**
- * Body de POST /patients/search. Mismos campos, límites y valores por defecto que
- * ListPatientsQueryDto, pero con tipos JSON reales: "2" o "true" (texto) → 400.
+ * Body de POST /patients/search. Todo es opcional y con tipos JSON reales:
+ * "2" o "true" (texto) → 400.
  */
 export class SearchPatientsDto {
   /** Busca en documento, nombres, apellidos y nombre social. Vacío = sin filtro. */

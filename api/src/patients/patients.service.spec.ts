@@ -7,7 +7,7 @@ import type { AuthUser } from '../auth/auth.types';
 import type { DatabaseService } from '../db/database.service';
 import { PATIENTS_DOCUMENT_UNIQUE, PATIENTS_INTERNAL_NUMBER_UNIQUE } from '../db/schema';
 import type { CreatePatientDto } from './dto/create-patient.dto';
-import type { ListPatientsQueryDto } from './dto/list-patients-query.dto';
+import type { SearchPatientsDto } from './dto/search-patients.dto';
 import { INTERNAL_NUMBER_LOCK_NS, PatientsService } from './patients.service';
 
 const CLINIC_A = 'c11a0000-0000-4000-8000-00000000000a';
@@ -86,8 +86,8 @@ function build(queue: unknown[]) {
   return { service, db, ...fake };
 }
 
-const listQuery = (over: Partial<ListPatientsQueryDto> = {}): ListPatientsQueryDto =>
-  ({ page: 1, limit: 20, archived: false, ...over }) as ListPatientsQueryDto;
+const filters = (over: Partial<SearchPatientsDto> = {}): SearchPatientsDto =>
+  ({ page: 1, limit: 20, archived: false, ...over });
 
 const createInput: CreatePatientDto = {
   documentType: 'rut',
@@ -107,7 +107,7 @@ describe('PatientsService', () => {
     it('usa withClinic con el ctx, filtra clínica y activos, y pagina', async () => {
       const { service, db, argsOf } = build([[{ total: 45 }], [{ id: PATIENT_ID }]]);
 
-      const res = await service.list(ctxA, listQuery({ page: 3, limit: 10 }));
+      const res = await service.list(ctxA, filters({ page: 3, limit: 10 }));
 
       expect(res).toEqual({ items: [{ id: PATIENT_ID }], total: 45, page: 3, limit: 10 });
       expect(db.withClinic).toHaveBeenCalledWith(ctxA, expect.any(Function));
@@ -122,13 +122,13 @@ describe('PatientsService', () => {
 
     it('archived=true muestra solo archivados', async () => {
       const { service, argsOf } = build([[{ total: 0 }], []]);
-      await service.list(ctxA, listQuery({ archived: true }));
+      await service.list(ctxA, filters({ archived: true }));
       expect(render(argsOf('select.where')[0][0] as SQL).params).toEqual([CLINIC_A, false]);
     });
 
     it('q: ILIKE con comodines escapados y ESCAPE explícito', async () => {
       const { service, argsOf } = build([[{ total: 0 }], []]);
-      await service.list(ctxA, listQuery({ q: '50%_\\' }));
+      await service.list(ctxA, filters({ q: '50%_\\' }));
 
       const where = render(argsOf('select.where')[0][0] as SQL);
       expect(where.sql).toContain(`ILIKE $3 ESCAPE '\\'`);
@@ -139,7 +139,7 @@ describe('PatientsService', () => {
 
     it('q con forma de RUT: busca también la forma normalizada', async () => {
       const { service, argsOf } = build([[{ total: 0 }], []]);
-      await service.list(ctxA, listQuery({ q: '12.345.678-5' }));
+      await service.list(ctxA, filters({ q: '12.345.678-5' }));
       const where = render(argsOf('select.where')[0][0] as SQL);
       expect(where.params).toContain('%12.345.678-5%');
       expect(where.params).toContain('%12345678-5%');
@@ -147,7 +147,7 @@ describe('PatientsService', () => {
 
     it('q solo dígitos: agrega internal_number = q además de los ILIKE', async () => {
       const { service, argsOf } = build([[{ total: 0 }], []]);
-      await service.list(ctxA, listQuery({ q: '0042' }));
+      await service.list(ctxA, filters({ q: '0042' }));
       const where = render(argsOf('select.where')[0][0] as SQL);
       expect(where.sql).toMatch(/"patients"\."internal_number" = \$\d+/);
       expect(where.params).toContain(42);
@@ -156,7 +156,7 @@ describe('PatientsService', () => {
 
     it('q con letras: sin condición de internal_number', async () => {
       const { service, argsOf } = build([[{ total: 0 }], []]);
-      await service.list(ctxA, listQuery({ q: '42a' }));
+      await service.list(ctxA, filters({ q: '42a' }));
       const where = render(argsOf('select.where')[0][0] as SQL);
       expect(where.sql).not.toContain('"internal_number"');
     });
@@ -164,7 +164,7 @@ describe('PatientsService', () => {
     it('q de dígitos fuera de integer: no rompe ni agrega la condición', async () => {
       const big = '9'.repeat(100);
       const { service, argsOf } = build([[{ total: 0 }], []]);
-      await expect(service.list(ctxA, listQuery({ q: big }))).resolves.toEqual({
+      await expect(service.list(ctxA, filters({ q: big }))).resolves.toEqual({
         items: [], total: 0, page: 1, limit: 20,
       });
       const where = render(argsOf('select.where')[0][0] as SQL);
@@ -174,7 +174,7 @@ describe('PatientsService', () => {
 
     it('orden estable: apellido, nombre, id', async () => {
       const { service, argsOf } = build([[{ total: 0 }], []]);
-      await service.list(ctxA, listQuery());
+      await service.list(ctxA, filters());
       const [orderBy] = argsOf('select.orderBy');
       expect(orderBy.map((s) => render(s as SQL).sql)).toEqual([
         '"patients"."last_name" asc', '"patients"."first_name" asc', '"patients"."id" asc',
