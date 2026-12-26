@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   pgTable, pgEnum, pgRole, pgPolicy,
-  uuid, text, boolean, timestamp, date, integer, numeric, primaryKey, uniqueIndex, unique, index,
+  uuid, text, boolean, timestamp, date, time, integer, smallint, numeric, primaryKey, uniqueIndex, unique, index,
   foreignKey, check,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
@@ -11,6 +11,9 @@ import {
   PATIENT_DOCUMENT_TYPES, PATIENT_INSURANCES, PATIENT_LIMITS, PATIENT_SEXES,
 } from '../../../shared/src/patients';
 import { RUT_NORMALIZED_PATTERN } from '../../../shared/src/rut';
+import {
+  BLOCK_MAX_DAYS, SCHEDULING_LIMITS, SLOT_MINUTES_DEFAULT, SLOT_MINUTES_MAX, SLOT_MINUTES_MIN,
+} from '../../../shared/src/scheduling';
 import {
   PRICE_CLP_MAX, PRICING_MODES, SERVICE_KINDS, SERVICE_LIMITS, SERVICE_MAX_DURATION_MIN,
   VR_UNITS_MAX, VR_VALUE_CLP_MAX,
@@ -490,5 +493,222 @@ export const priceListItems = pgTable('price_list_items', {
   pgPolicy('price_list_items_quitar', {
     for: 'delete', to: appRole,
     using: deEstaClinica(t.clinicId),
+  }),
+]);
+
+// ---------------------------------------------------------------------------
+// Base de la agenda: sillones, horarios de atención y bloqueos
+// ---------------------------------------------------------------------------
+
+/** Nombres de constraints que la API distingue al mapear errores 23505 y 23P01 */
+export const CHAIRS_ACTIVE_NAME_UNIQUE = 'chairs_nombre_activo_unico';
+/** Constraint de exclusión: drizzle no la expresa, se crea en la migración custom 0013 */
+export const PROFESSIONAL_SCHEDULES_NO_OVERLAP = 'professional_schedules_sin_cruce';
+
+// Toda sucursal nace con "Sillón 1" (trigger branches_seed_chair, migración custom)
+export const chairs = pgTable('chairs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clinicId: uuid('clinic_id').notNull().references(() => clinics.id),
+  branchId: uuid('branch_id').notNull(),
+  name: text('name').notNull(),
+  sortOrder: integer('sort_order').notNull().default(0),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // La mantiene el trigger chairs_updated_at (migración custom)
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  // Destino de las FKs compuestas (clinic_id, branch_id, chair_id): además de la clínica,
+  // garantiza que el sillón es de esa sucursal (regla 5)
+  unique('chairs_clinica_sucursal_id_unico').on(t.clinicId, t.branchId, t.id),
+  // Solo entre activos: se puede reutilizar el nombre de uno archivado
+  uniqueIndex(CHAIRS_ACTIVE_NAME_UNIQUE).on(t.branchId, sql`lower(${t.name})`).where(sql`${t.isActive}`),
+  foreignKey({
+    name: 'chairs_sucursal_fk',
+    columns: [t.clinicId, t.branchId],
+    foreignColumns: [branches.clinicId, branches.id],
+  }),
+
+  check('chairs_sort_order_rango', sql`${t.sortOrder} >= 0`),
+  lenBetween('chairs_name_largo', t.name, SCHEDULING_LIMITS.chairName),
+
+  // Sin política ni GRANT de DELETE: se archivan (is_active).
+  pgPolicy('chairs_ver', {
+    for: 'select', to: appRole,
+    using: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('chairs_crear', {
+    for: 'insert', to: appRole,
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('chairs_editar', {
+    for: 'update', to: appRole,
+    using: deEstaClinica(t.clinicId),
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+]);
+
+// Horario semanal de un profesional en una sucursal, en hora local de la clínica
+// (clinics.timezone). Pasar a instantes: siempre con shared/src/scheduling.ts, no en SQL.
+// Los tramos activos de un mismo profesional, sucursal y día no se cruzan: constraint de
+// exclusión PROFESSIONAL_SCHEDULES_NO_OVERLAP (migración custom).
+export const professionalSchedules = pgTable('professional_schedules', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clinicId: uuid('clinic_id').notNull().references(() => clinics.id),
+  branchId: uuid('branch_id').notNull(),
+  professionalId: uuid('professional_id').notNull(),
+  weekday: smallint('weekday').notNull(), // 1 = lunes … 7 = domingo
+  startTime: time('start_time').notNull(),
+  endTime: time('end_time').notNull(),
+  slotMinutes: smallint('slot_minutes').notNull().default(SLOT_MINUTES_DEFAULT),
+  isActive: boolean('is_active').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // La mantiene el trigger professional_schedules_updated_at (migración custom)
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  // Regla 5: sucursal y profesional deben ser de esta misma clínica
+  foreignKey({
+    name: 'professional_schedules_sucursal_fk',
+    columns: [t.clinicId, t.branchId],
+    foreignColumns: [branches.clinicId, branches.id],
+  }),
+  foreignKey({
+    name: 'professional_schedules_profesional_fk',
+    columns: [t.clinicId, t.professionalId],
+    foreignColumns: [clinicMembers.clinicId, clinicMembers.userId],
+  }),
+  index('professional_schedules_sucursal_idx').on(t.clinicId, t.branchId, t.professionalId),
+
+  numBetween('professional_schedules_weekday_rango', t.weekday, 1, 7),
+  numBetween('professional_schedules_slot_minutes_rango', t.slotMinutes, SLOT_MINUTES_MIN, SLOT_MINUTES_MAX),
+  check('professional_schedules_orden', sql`${t.endTime} > ${t.startTime}`),
+  // Minutos enteros, y sin el "24:00" que time sí admite: la API trabaja con HH:mm
+  check('professional_schedules_minutos_enteros', sql`
+    extract(second FROM ${t.startTime}) = 0 AND extract(second FROM ${t.endTime}) = 0
+    AND ${t.endTime} < time '24:00'`),
+  check('professional_schedules_cabe_intervalo',
+    sql`${t.endTime} - ${t.startTime} >= make_interval(mins => ${t.slotMinutes})`),
+
+  // Sin política ni GRANT de DELETE: se archivan (is_active).
+  pgPolicy('professional_schedules_ver', {
+    for: 'select', to: appRole,
+    using: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('professional_schedules_crear', {
+    for: 'insert', to: appRole,
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('professional_schedules_editar', {
+    for: 'update', to: appRole,
+    using: deEstaClinica(t.clinicId),
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+]);
+
+// Horas no disponibles: de un profesional, de un sillón o, sin ninguno, de toda la sucursal.
+// No se editan (sin updated_at): se quitan y se crean de nuevo. Pueden cruzarse entre sí.
+export const scheduleBlocks = pgTable('schedule_blocks', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clinicId: uuid('clinic_id').notNull().references(() => clinics.id),
+  branchId: uuid('branch_id').notNull(),
+  startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+  reason: text('reason').notNull(),
+  professionalId: uuid('professional_id'),
+  chairId: uuid('chair_id'),
+  createdBy: uuid('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  // Regla 5. Con chair_id o professional_id NULL la FK respectiva no se comprueba.
+  foreignKey({
+    name: 'schedule_blocks_sucursal_fk',
+    columns: [t.clinicId, t.branchId],
+    foreignColumns: [branches.clinicId, branches.id],
+  }),
+  foreignKey({
+    name: 'schedule_blocks_profesional_fk',
+    columns: [t.clinicId, t.professionalId],
+    foreignColumns: [clinicMembers.clinicId, clinicMembers.userId],
+  }),
+  // El sillón debe ser de esa misma sucursal
+  foreignKey({
+    name: 'schedule_blocks_sillon_fk',
+    columns: [t.clinicId, t.branchId, t.chairId],
+    foreignColumns: [chairs.clinicId, chairs.branchId, chairs.id],
+  }),
+  foreignKey({
+    name: 'schedule_blocks_autor_miembro_fk',
+    columns: [t.clinicId, t.createdBy],
+    foreignColumns: [clinicMembers.clinicId, clinicMembers.userId],
+  }),
+  index('schedule_blocks_sucursal_inicio_idx').on(t.clinicId, t.branchId, t.startsAt),
+
+  check('schedule_blocks_orden', sql`${t.endsAt} > ${t.startsAt}`),
+  check('schedule_blocks_duracion_maxima',
+    sql`${t.endsAt} - ${t.startsAt} <= interval '${sql.raw(String(BLOCK_MAX_DAYS))} days'`),
+  check('schedule_blocks_un_solo_alcance', sql`${t.professionalId} IS NULL OR ${t.chairId} IS NULL`),
+  lenBetween('schedule_blocks_reason_largo', t.reason, SCHEDULING_LIMITS.blockReason),
+
+  // Sin política ni GRANT de UPDATE. DELETE concedido como excepción justificada a la
+  // regla 4 (ver la migración custom); queda registrado en schedule_block_deletions.
+  pgPolicy('schedule_blocks_ver', {
+    for: 'select', to: appRole,
+    using: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('schedule_blocks_crear', {
+    for: 'insert', to: appRole,
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('schedule_blocks_quitar', {
+    for: 'delete', to: appRole,
+    using: deEstaClinica(t.clinicId),
+  }),
+]);
+
+// Quién quitó cada bloqueo y cuándo. La llena el trigger schedule_blocks_log_deletion.
+// La app solo inserta. No guarda el motivo: puede ser un dato de salud del profesional.
+export const scheduleBlockDeletions = pgTable('schedule_block_deletions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clinicId: uuid('clinic_id').notNull().references(() => clinics.id),
+  blockId: uuid('block_id').notNull(), // sin FK: ese bloqueo ya no existe
+  branchId: uuid('branch_id').notNull(),
+  startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+  professionalId: uuid('professional_id'),
+  chairId: uuid('chair_id'),
+  blockCreatedBy: uuid('block_created_by').notNull(),
+  deletedBy: uuid('deleted_by').notNull(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  foreignKey({
+    name: 'schedule_block_deletions_sucursal_fk',
+    columns: [t.clinicId, t.branchId],
+    foreignColumns: [branches.clinicId, branches.id],
+  }),
+  foreignKey({
+    name: 'schedule_block_deletions_profesional_fk',
+    columns: [t.clinicId, t.professionalId],
+    foreignColumns: [clinicMembers.clinicId, clinicMembers.userId],
+  }),
+  foreignKey({
+    name: 'schedule_block_deletions_sillon_fk',
+    columns: [t.clinicId, t.branchId, t.chairId],
+    foreignColumns: [chairs.clinicId, chairs.branchId, chairs.id],
+  }),
+  foreignKey({
+    name: 'schedule_block_deletions_creador_fk',
+    columns: [t.clinicId, t.blockCreatedBy],
+    foreignColumns: [clinicMembers.clinicId, clinicMembers.userId],
+  }),
+  foreignKey({
+    name: 'schedule_block_deletions_autor_fk',
+    columns: [t.clinicId, t.deletedBy],
+    foreignColumns: [clinicMembers.clinicId, clinicMembers.userId],
+  }),
+  index('schedule_block_deletions_fecha_idx').on(t.clinicId, t.deletedAt),
+
+  // Única política: insertar en la propia clínica y a nombre propio
+  pgPolicy('schedule_block_deletions_registrar', {
+    for: 'insert', to: appRole,
+    withCheck: sql`${t.clinicId} = app_clinic_id() AND ${t.deletedBy} = app_user_id()`,
   }),
 ]);
