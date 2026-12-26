@@ -1,0 +1,25 @@
+<div class="mx-auto max-w-5xl">
+  <h1 class="text-2xl font-bold text-ink">Configuración</h1>
+  <p class="text-sm text-muted">Ajustes de tu clínica. Solo los administradores pueden cambiarlos.</p>
+
+  <ul class="mt-6 grid gap-4 sm:grid-cols-2">
+    @for (s of sections; track s.path) {
+      <li>
+        <a [routerLink]="s.path"
+           class="flex h-full gap-4 rounded-xl border border-line bg-white p-5 transition hover:border-primary/40 hover:shadow-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30">
+          <span class="grid size-11 shrink-0 place-items-center rounded-lg bg-primary/5 text-primary">
+            <svg class="size-6" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
+              @for (d of s.icon; track $index) {
+                <path stroke-linecap="round" stroke-linejoin="round" [attr.d]="d" />
+              }
+            </svg>
+          </span>
+          <span>
+            <span class="block font-semibold text-ink">{{ s.title }}</span>
+            <span class="mt-1 block text-sm text-muted">{{ s.description }}</span>
+          </span>
+        </a>
+      </li>
+    }
+  </ul>
+</div>

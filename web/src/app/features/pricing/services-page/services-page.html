@@ -1,0 +1,229 @@
+<div class="mx-auto max-w-6xl">
+  <a routerLink="/configuracion" class="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-ink">
+    <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" /></svg>
+    Configuración
+  </a>
+
+  <div class="mt-2 flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-ink">Prestaciones</h1>
+      <p class="text-sm text-muted">Catálogo común de la clínica. Los precios se ponen en cada arancel.</p>
+    </div>
+    <button type="button" (click)="openNew()"
+            class="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:bg-primary/90">
+      <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+      Nueva prestación
+    </button>
+  </div>
+
+  <!-- Filtros -->
+  <div class="mt-5 flex flex-col gap-3 sm:flex-row">
+    <label class="relative flex-1">
+      <span class="sr-only">Buscar prestación o código</span>
+      <svg class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" /></svg>
+      <input type="search" [value]="q()" (input)="onSearch($any($event.target).value)" maxlength="100"
+             placeholder="Buscar prestación o código"
+             class="h-10 w-full rounded-lg border border-line bg-white pl-9 pr-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" />
+    </label>
+    <label class="sm:w-64">
+      <span class="sr-only">Categoría</span>
+      <select [value]="categoryId()" (change)="onCategory($any($event.target).value)"
+              class="h-10 w-full rounded-lg border border-line bg-white px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20">
+        <option value="">Todas las categorías</option>
+        @for (c of categories(); track c.id) {
+          <option [value]="c.id">{{ c.name }}{{ c.isActive ? '' : ' (archivada)' }}</option>
+        }
+      </select>
+    </label>
+  </div>
+
+  <div class="mt-4 flex gap-1 border-b border-line" role="tablist" aria-label="Estado de las prestaciones">
+    <button type="button" role="tab" [attr.aria-selected]="tab() === 'active'" (click)="setTab('active')"
+            class="-mb-px border-b-2 px-4 py-2 text-sm font-medium"
+            [class]="tab() === 'active' ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-ink'">Activas</button>
+    <button type="button" role="tab" [attr.aria-selected]="tab() === 'archived'" (click)="setTab('archived')"
+            class="-mb-px border-b-2 px-4 py-2 text-sm font-medium"
+            [class]="tab() === 'archived' ? 'border-primary text-primary' : 'border-transparent text-muted hover:text-ink'">Archivadas</button>
+  </div>
+
+  @if (error()) {
+    <div class="mt-4 flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
+      {{ error() }}
+      <button type="button" (click)="load()" class="font-semibold underline">Reintentar</button>
+    </div>
+  }
+
+  @if (loading()) {
+    <app-list-skeleton [rows]="8" [cols]="['32%', '18%', '14%', '10%']" label="Cargando prestaciones…" />
+  } @else if (items().length === 0) {
+    <div class="mt-8 text-center text-sm text-muted">
+      @if (q() || categoryId()) {
+        No hay prestaciones que coincidan con la búsqueda.
+      } @else if (tab() === 'active') {
+        Todavía no hay prestaciones. Crea la primera con <strong>Nueva prestación</strong>.
+      } @else {
+        No hay prestaciones archivadas.
+      }
+    </div>
+  } @else {
+    <!-- Escritorio -->
+    <div class="mt-4 hidden overflow-hidden rounded-xl border border-line bg-white md:block">
+      <table class="w-full text-left text-sm">
+        <thead class="bg-canvas text-xs uppercase tracking-wide text-muted">
+          <tr>
+            <th scope="col" class="px-4 py-3 font-semibold">Prestación</th>
+            <th scope="col" class="px-4 py-3 font-semibold">Categoría</th>
+            <th scope="col" class="px-4 py-3 font-semibold">Tipo</th>
+            <th scope="col" class="px-4 py-3 font-semibold">Duración</th>
+            <th scope="col" class="px-4 py-3"><span class="sr-only">Acciones</span></th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-line">
+          @for (s of items(); track s.id) {
+            <tr>
+              <td class="px-4 py-3">
+                <span class="font-medium text-ink">{{ s.name }}</span>
+                @if (s.code) { <span class="ml-2 text-xs text-muted">{{ s.code }}</span> }
+              </td>
+              <td class="px-4 py-3 text-ink/70">{{ categoryName()(s.categoryId) }}</td>
+              <td class="px-4 py-3 text-ink/70">{{ kindLabel[s.kind] }}</td>
+              <td class="px-4 py-3 text-ink/70">{{ s.durationMin ? s.durationMin + ' min' : '—' }}</td>
+              <td class="px-4 py-3">
+                <div class="flex justify-end gap-2">
+                  @if (s.isActive) {
+                    <button type="button" (click)="openEdit(s)" class="rounded-lg px-3 py-1.5 font-medium text-primary hover:bg-primary/5">Editar</button>
+                  }
+                  <button type="button" (click)="toggleArchive(s)" [disabled]="busyId() === s.id"
+                          class="rounded-lg px-3 py-1.5 font-medium text-ink/70 hover:bg-canvas disabled:opacity-50">
+                    {{ s.isActive ? 'Archivar' : 'Restaurar' }}
+                  </button>
+                </div>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Móvil -->
+    <ul class="mt-4 space-y-3 md:hidden">
+      @for (s of items(); track s.id) {
+        <li class="rounded-xl border border-line bg-white p-4">
+          <p class="font-semibold text-ink">{{ s.name }}</p>
+          <p class="mt-1 text-sm text-ink/70">
+            {{ categoryName()(s.categoryId) }} · {{ kindLabel[s.kind] }}{{ s.durationMin ? ' · ' + s.durationMin + ' min' : '' }}
+          </p>
+          <div class="mt-3 flex gap-2">
+            @if (s.isActive) {
+              <button type="button" (click)="openEdit(s)" class="flex-1 rounded-lg border border-line py-2 text-sm font-medium text-primary">Editar</button>
+            }
+            <button type="button" (click)="toggleArchive(s)" [disabled]="busyId() === s.id"
+                    class="flex-1 rounded-lg border border-line py-2 text-sm font-medium text-ink/70 disabled:opacity-50">
+              {{ s.isActive ? 'Archivar' : 'Restaurar' }}
+            </button>
+          </div>
+        </li>
+      }
+    </ul>
+
+    @if (pages() > 1) {
+      <nav class="mt-4 flex items-center justify-between text-sm" aria-label="Paginación">
+        <span class="text-muted">{{ total() }} prestaciones · página {{ page() }} de {{ pages() }}</span>
+        <div class="flex gap-2">
+          <button type="button" (click)="goTo(page() - 1)" [disabled]="page() === 1"
+                  class="rounded-lg border border-line px-3 py-1.5 font-medium disabled:opacity-40">Anterior</button>
+          <button type="button" (click)="goTo(page() + 1)" [disabled]="page() === pages()"
+                  class="rounded-lg border border-line px-3 py-1.5 font-medium disabled:opacity-40">Siguiente</button>
+        </div>
+      </nav>
+    }
+  }
+</div>
+
+<!-- Panel lateral: crear / editar -->
+@if (panelOpen()) {
+  <div class="fixed inset-0 z-40 bg-ink/40" (click)="closePanel()" aria-hidden="true"></div>
+  <aside class="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col bg-white shadow-xl"
+         role="dialog" aria-modal="true" aria-labelledby="svc-title">
+    <div class="flex items-center justify-between border-b border-line px-5 py-4">
+      <h2 id="svc-title" class="text-lg font-bold text-ink">{{ editing() ? 'Editar prestación' : 'Nueva prestación' }}</h2>
+      <button type="button" (click)="closePanel()" class="rounded-lg p-2 text-muted hover:bg-canvas" aria-label="Cerrar">
+        <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
+      </button>
+    </div>
+
+    <form [formGroup]="form" (ngSubmit)="save()" novalidate class="flex flex-1 flex-col overflow-y-auto">
+      <div class="flex-1 space-y-5 p-5">
+        @if (formError()) {
+          <div class="rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">{{ formError() }}</div>
+        }
+
+        <div>
+          <label for="s-name" class="block text-sm font-medium text-ink">Nombre <span class="text-danger" aria-hidden="true">*</span></label>
+          <input id="s-name" type="text" formControlName="name" [attr.maxlength]="L.name" (input)="onNameInput()" autocomplete="off"
+                 [attr.aria-invalid]="invalid('name')"
+                 class="mt-1 h-11 w-full rounded-lg border border-line px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 aria-[invalid=true]:border-danger"
+                 placeholder="Ej: Endodoncia molar" />
+          @if (invalid('name')) {
+            <p class="mt-1 text-xs text-danger">{{ form.controls.name.hasError('required') ? 'El nombre es obligatorio.' : 'Máximo ' + L.name + ' caracteres.' }}</p>
+          }
+          @if (similar().length > 0) {
+            <div class="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              <p class="font-semibold">Ya existen prestaciones parecidas:</p>
+              <ul class="mt-1 list-disc pl-4">
+                @for (p of similar(); track p.id) { <li>{{ p.name }}</li> }
+              </ul>
+              <p class="mt-1">Revisa que no sea la misma antes de crear otra.</p>
+            </div>
+          }
+        </div>
+
+        <div>
+          <label for="s-cat" class="block text-sm font-medium text-ink">Categoría <span class="text-danger" aria-hidden="true">*</span></label>
+          <select id="s-cat" formControlName="categoryId" [attr.aria-invalid]="invalid('categoryId')"
+                  class="mt-1 h-11 w-full rounded-lg border border-line bg-white px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 aria-[invalid=true]:border-danger">
+            <option value="" disabled>Elige una categoría</option>
+            @for (c of activeCategories(); track c.id) { <option [value]="c.id">{{ c.name }}</option> }
+          </select>
+          @if (invalid('categoryId')) { <p class="mt-1 text-xs text-danger">Elige una categoría.</p> }
+        </div>
+
+        <fieldset>
+          <legend class="block text-sm font-medium text-ink">Tipo</legend>
+          <div class="mt-2 flex gap-3">
+            @for (k of kinds; track k) {
+              <label class="flex flex-1 cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-2.5 text-sm has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">
+                <input type="radio" formControlName="kind" [value]="k" class="accent-primary" />
+                {{ kindLabel[k] }}
+              </label>
+            }
+          </div>
+          @if (editing()) { <p class="mt-1 text-xs text-muted">El tipo no se puede cambiar. Si hubo un error, archívala y crea otra.</p> }
+        </fieldset>
+
+        <div class="grid gap-5 sm:grid-cols-2">
+          <div>
+            <label for="s-code" class="block text-sm font-medium text-ink">Código</label>
+            <input id="s-code" type="text" formControlName="code" [attr.maxlength]="L.code" autocomplete="off"
+                   class="mt-1 h-11 w-full rounded-lg border border-line px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" />
+          </div>
+          <div>
+            <label for="s-dur" class="block text-sm font-medium text-ink">Duración (min)</label>
+            <input id="s-dur" type="number" inputmode="numeric" formControlName="durationMin" min="1" [attr.max]="maxDuration"
+                   [attr.aria-invalid]="invalid('durationMin')"
+                   class="mt-1 h-11 w-full rounded-lg border border-line px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 aria-[invalid=true]:border-danger"
+                   placeholder="Ej: 60" />
+            @if (invalid('durationMin')) { <p class="mt-1 text-xs text-danger">Entre 1 y {{ maxDuration }} minutos.</p> }
+          </div>
+        </div>
+      </div>
+
+      <div class="flex gap-3 border-t border-line p-5">
+        <button type="button" (click)="closePanel()" class="flex-1 rounded-lg border border-line py-2.5 text-sm font-medium text-ink hover:bg-canvas">Cancelar</button>
+        <button type="submit" [disabled]="saving()" class="flex-1 rounded-lg bg-primary py-2.5 text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-60">
+          {{ saving() ? 'Guardando…' : (editing() ? 'Guardar cambios' : 'Crear prestación') }}
+        </button>
+      </div>
+    </form>
+  </aside>
+}

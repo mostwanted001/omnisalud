@@ -41,7 +41,19 @@ export const routes: Routes = [
         canActivate: [roleGuard(['admin'])], loadComponent: soon },
 
       // Configuración (solo admin). Por ahora solo tiene Sucursales.
-      { path: 'configuracion', pathMatch: 'full', redirectTo: 'configuracion/sucursales' },
+      { path: 'configuracion', title: 'Configuración · OmniSalud',
+        canActivate: [roleGuard(['admin'])],
+        loadComponent: () => import('./features/settings/settings-home/settings.home').then((m) => m.SettingsHome) },
+
+      { path: 'configuracion/prestaciones', title: 'Prestaciones · OmniSalud',
+        canActivate: [roleGuard(['admin'])],
+        loadComponent: () => import('./features/pricing/services-page/services-page').then((m) => m.ServicesPage) },
+
+      { path: 'configuracion/aranceles', title: 'Aranceles · OmniSalud', data: { title: 'Aranceles' },
+        canActivate: [roleGuard(['admin'])], loadComponent: soon },
+
+      { path: 'configuracion/categorias', title: 'Categorías · OmniSalud', data: { title: 'Categorías' },
+        canActivate: [roleGuard(['admin'])], loadComponent: soon },
 
       { path: 'configuracion/sucursales', title: 'Sucursales · OmniSalud',
         canActivate: [roleGuard(['admin'])],
