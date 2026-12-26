@@ -31,3 +31,18 @@
   .field-error { @apply mt-1.5 text-xs text-danger; }
   .field-hint { @apply mt-1.5 text-xs text-muted; }
 }
+
+/* Selects: flecha propia con espacio a la derecha (igual en todos los navegadores) */
+select:not([multiple]):not([size]) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke-width='2' stroke='%2364748b'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='m19.5 8.25-7.5 7.5-7.5-7.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.75rem center;
+  background-size: 1rem 1rem;
+  padding-inline-end: 2.5rem;
+}
+select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

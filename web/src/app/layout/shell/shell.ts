@@ -6,10 +6,12 @@ import { ROLE_LABEL } from '../../core/auth/auth.models';
 import { AuthService } from '../../core/auth/auth.service';
 import { NAV } from '../nav';
 import { BranchService } from '../../core/branch/branch.service';
+import { ToastHost } from '../../shared/ui/toast-host';
+import { ConfirmDialog } from '../../shared/ui/confirm-dialog';
 
 @Component({
   selector: 'app-shell',
-  imports: [RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [RouterOutlet, RouterLink, RouterLinkActive, ToastHost, ConfirmDialog],
   templateUrl: './shell.html',
   host: { '(document:keydown.escape)': 'closeAll()' },
 })

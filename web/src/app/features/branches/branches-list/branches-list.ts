@@ -3,6 +3,8 @@ import { RouterLink } from '@angular/router';
 import { BranchesService } from '../branches.service';
 import { Branch } from '../branch.models';
 import { AuthService } from '../../../core/auth/auth.service';
+import { ConfirmService } from '../../../shared/ui/confirm.service';
+import { ToastService } from '../../../shared/ui/toast.service';
 
 type Tab = 'active' | 'archived';
 
@@ -14,6 +16,8 @@ type Tab = 'active' | 'archived';
 export class BranchesList {
   private readonly api = inject(BranchesService);
   private readonly auth = inject(AuthService);
+  private readonly confirm = inject(ConfirmService);
+  private readonly toast = inject(ToastService);
 
 
   readonly all = signal<Branch[]>([]);
@@ -52,10 +56,15 @@ export class BranchesList {
     return [b.address, b.commune, b.city].filter(Boolean).join(', ') || 'Sin dirección';
   }
 
-  toggleArchive(b: Branch): void {
+  async toggleArchive(b: Branch): Promise<void> {
     if (b.isMain) return;
     const archiving = b.isActive;
-    if (archiving && !confirm(`¿Archivar "${b.name}"? Dejará de aparecer en el selector y en la agenda.`)) return;
+    if (archiving && !(await this.confirm.ask({
+      title: 'Archivar sucursal',
+      message: `"${b.name}" dejará de aparecer en el selector y en la agenda. Puedes restaurarla cuando quieras.`,
+      confirmText: 'Archivar',
+      danger: true,
+    }))) return;
 
     this.busyId.set(b.id);
     const req = archiving ? this.api.archive(b.id) : this.api.unarchive(b.id);
@@ -64,10 +73,11 @@ export class BranchesList {
         this.all.update((list) => list.map((x) => (x.id === updated.id ? updated : x)));
         this.busyId.set(null);
         this.auth.refresh().subscribe();
+        this.toast.success(archiving ? `"${b.name}" archivada` : `"${b.name}" restaurada`);
       },
       error: () => {
-        this.error.set(archiving ? 'No pudimos archivar la sucursal.' : 'No pudimos restaurar la sucursal.');
         this.busyId.set(null);
+        this.toast.error(archiving ? 'No pudimos archivar la sucursal.' : 'No pudimos restaurar la sucursal.');
       },
     });
   }

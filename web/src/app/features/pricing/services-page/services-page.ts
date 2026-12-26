@@ -10,6 +10,8 @@ import {
 } from '../pricing.models';
 import { PricingService } from '../pricing.service';
 import { ListSkeleton } from '../../../shared/ui/list-skeleton/list-skeleton';
+import { ConfirmService } from '../../../shared/ui/confirm.service';
+import { ToastService } from '../../../shared/ui/toast.service';
 
 
 type Tab = 'active' | 'archived';
@@ -23,6 +25,8 @@ const PAGE_SIZE = 20;
 export class ServicesPage {
   private readonly api = inject(PricingService);
   private readonly fb = inject(NonNullableFormBuilder);
+  private readonly confirm = inject(ConfirmService);
+  private readonly toast = inject(ToastService);
 
   readonly L = L;
   readonly maxDuration = SERVICE_MAX_DURATION_MIN;
@@ -195,6 +199,7 @@ export class ServicesPage {
         this.saving.set(false);
         this.form.markAsPristine();
         this.panelOpen.set(false);
+        this.toast.success(current ? 'Prestación actualizada' : `Prestación "${name}" creada`);
         this.load();
       },
       error: (e: HttpErrorResponse) => {
@@ -209,15 +214,25 @@ export class ServicesPage {
     });
   }
 
-  toggleArchive(s: Service): void {
+  async toggleArchive(s: Service): Promise<void> {
     const archiving = s.isActive;
-    if (archiving && !confirm(`¿Archivar "${s.name}"? No se podrá agregar a aranceles ni agendar, pero se conserva en el historial.`)) return;
+    if (archiving && !(await this.confirm.ask({
+      title: 'Archivar prestación',
+      message: `"${s.name}" no se podrá agregar a aranceles ni agendar, pero se conserva en el historial. Puedes restaurarla cuando quieras.`,
+      confirmText: 'Archivar',
+      danger: true,
+    }))) return;
+
     this.busyId.set(s.id);
     this.api.setServiceArchived(s.id, archiving).subscribe({
-      next: () => { this.busyId.set(null); this.load(); },
+      next: () => {
+        this.busyId.set(null);
+        this.toast.success(archiving ? `"${s.name}" archivada` : `"${s.name}" restaurada`);
+        this.load();
+      },
       error: (e: HttpErrorResponse) => {
         this.busyId.set(null);
-        this.error.set(e.status === 409
+        this.toast.error(e.status === 409
           ? 'No se puede restaurar: ya hay una prestación activa con ese nombre.'
           : 'No pudimos actualizar la prestación.');
       },

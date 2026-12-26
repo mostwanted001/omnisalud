@@ -12,6 +12,8 @@ import type {
   CreatePatientDto, DocumentType, Insurance, Patient, PatientListItem, Sex, UpdatePatientDto,
 } from '../patient.models';
 import { PatientsService } from '../patients.service';
+import { ToastService } from '../../../shared/ui/toast.service';
+import { DatePicker } from '../../../shared/ui/date-picker/date-picker';
 
 const GUARDIAN_FIELDS = ['guardianName', 'guardianDocument', 'guardianPhone', 'guardianRelationship'] as const;
 type LoadState = 'loading' | 'ready' | 'notfound' | 'error';
@@ -19,7 +21,7 @@ type DuplicateMatch = { patient: PatientListItem; archived: boolean };
 
 @Component({
   selector: 'app-patient-new',
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [ReactiveFormsModule, RouterLink, DatePicker],
   templateUrl: './patient-new.html',
   host: { '(window:beforeunload)': 'onBeforeUnload($event)' },
 })
@@ -29,6 +31,7 @@ export class PatientNew {
   private readonly router = inject(Router);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly auth = inject(AuthService);
+  private readonly toast = inject(ToastService);
 
   /** Si viene :id en la ruta, estamos editando */
   readonly patientId = inject(ActivatedRoute).snapshot.paramMap.get('id');
@@ -230,6 +233,7 @@ export class PatientNew {
     request.subscribe({
       next: (p) => {
         this.saved = true;
+        this.toast.success(this.patientId ? 'Cambios guardados' : `Paciente ${p.firstName} ${p.lastName} creado`);
         void this.router.navigate(['/pacientes', this.patientId ?? p.id]);
       },
       error: (e: HttpErrorResponse) => {

@@ -7,6 +7,8 @@ import { AuthService } from '../../../core/auth/auth.service';
 import { ageFrom, formatDate, formatDocument, initials, whatsappUrl } from '../../../shared/format';
 import { DOCUMENT_LABEL, INSURANCE_LABEL, SEX_LABEL, type Patient } from '../patient.models';
 import { PatientsService } from '../patients.service';
+import { ConfirmService } from '../../../shared/ui/confirm.service';
+import { ToastService } from '../../../shared/ui/toast.service';
 
 type Status = 'loading' | 'ok' | 'notfound' | 'error';
 interface Section { title: string; rows: [string, string | null][] }
@@ -20,6 +22,8 @@ interface Section { title: string; rows: [string, string | null][] }
 export class PatientDetail {
   private readonly api = inject(PatientsService);
   private readonly auth = inject(AuthService);
+  private readonly confirm = inject(ConfirmService);
+  private readonly toast = inject(ToastService);
 
   readonly patient = signal<Patient | null>(null);
   readonly status = signal<Status>('loading');
@@ -90,18 +94,31 @@ export class PatientDetail {
     });
   }
 
-  toggleArchive(): void {
+  async toggleArchive(): Promise<void> {
     const p = this.patient();
     if (!p || this.busy()) return;
     this.menuOpen.set(false);
     const archiving = p.isActive;
-    if (archiving && !confirm(`¿Archivar a ${this.name()}? Dejará de aparecer en la lista de activos. Podrás restaurarlo cuando quieras.`)) return;
+
+    if (archiving && !(await this.confirm.ask({
+      title: 'Archivar paciente',
+      message: `${this.name()} dejará de aparecer en la lista de activos. Su ficha y su historial se conservan, y podrás restaurarlo cuando quieras.`,
+      confirmText: 'Archivar',
+      danger: true,
+    }))) return;
 
     this.busy.set(true);
     this.actionError.set(null);
     (archiving ? this.api.archive(p.id) : this.api.unarchive(p.id)).subscribe({
-      next: () => { this.patient.set({ ...p, isActive: !archiving }); this.busy.set(false); },
-      error: () => { this.actionError.set('No pudimos completar la acción. Inténtalo de nuevo.'); this.busy.set(false); },
+      next: () => {
+        this.patient.set({ ...p, isActive: !archiving });
+        this.busy.set(false);
+        this.toast.success(archiving ? `${this.name()} archivado` : `${this.name()} restaurado`);
+      },
+      error: () => {
+        this.busy.set(false);
+        this.toast.error('No pudimos completar la acción. Inténtalo de nuevo.');
+      },
     });
   }
 }

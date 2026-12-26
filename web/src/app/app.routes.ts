@@ -49,8 +49,9 @@ export const routes: Routes = [
         canActivate: [roleGuard(['admin'])],
         loadComponent: () => import('./features/pricing/services-page/services-page').then((m) => m.ServicesPage) },
 
-      { path: 'configuracion/aranceles', title: 'Aranceles · OmniSalud', data: { title: 'Aranceles' },
-        canActivate: [roleGuard(['admin'])], loadComponent: soon },
+        { path: 'configuracion/aranceles', title: 'Aranceles · OmniSalud',
+          canActivate: [roleGuard(['admin'])],
+          loadComponent: () => import('./features/pricing/price-lists-page/price-lists-page').then((m) => m.PriceListsPage) },
 
       { path: 'configuracion/categorias', title: 'Categorías · OmniSalud', data: { title: 'Categorías' },
         canActivate: [roleGuard(['admin'])], loadComponent: soon },

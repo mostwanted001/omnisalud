@@ -1,0 +1,324 @@
+<div class="mx-auto max-w-6xl">
+  <a routerLink="/configuracion" class="inline-flex items-center gap-1 text-sm font-medium text-muted hover:text-ink">
+    <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 19.5 8.25 12l7.5-7.5" /></svg>
+    Configuración
+  </a>
+
+  <!-- Título + nuevo arancel -->
+  <div class="mt-2 flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-ink">Aranceles</h1>
+      <p class="text-sm text-muted">Precios por arancel. Las prestaciones se crean en <a routerLink="/configuracion/prestaciones" class="font-medium text-primary hover:underline">Prestaciones</a>.</p>
+    </div>
+    <button type="button" (click)="openNewList()"
+            class="inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-white px-4 text-sm font-semibold text-primary hover:bg-primary/5">
+      <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+      Nuevo arancel
+    </button>
+  </div>
+
+  <!-- Selector de arancel + V.R. -->
+  <div class="mt-5 flex flex-col gap-3 rounded-xl border border-line bg-white p-4 sm:flex-row sm:items-end sm:justify-between">
+    <div class="min-w-0 flex-1">
+      <label for="pl-select" class="block text-xs font-medium text-muted">Arancel</label>
+      <select id="pl-select" [value]="selectedId()" (change)="select($any($event.target).value)"
+              class="mt-1 h-10 w-full max-w-md rounded-lg border border-line bg-white px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20">
+        <optgroup label="De la clínica">
+          @for (l of clinicLists(); track l.id) { <option [value]="l.id">{{ listLabel(l) }}</option> }
+        </optgroup>
+        @if (professionalLists().length) {
+          <optgroup label="De profesionales">
+            @for (l of professionalLists(); track l.id) { <option [value]="l.id">{{ listLabel(l) }}</option> }
+          </optgroup>
+        }
+      </select>
+
+      @if (selected(); as l) {
+        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
+          @switch (validity()) {
+            @case ('active') { <span class="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">Vigente</span> }
+            @case ('scheduled') { <span class="rounded-full bg-sky-50 px-2 py-0.5 font-semibold text-sky-700">Programado · desde {{ l.validFrom }}</span> }
+            @case ('expired') { <span class="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">Vencido · hasta {{ l.validTo }}</span> }
+          }
+          @if (l.validFrom || l.validTo) {
+            <span class="text-muted">{{ l.validFrom ?? '…' }} → {{ l.validTo ?? '…' }}</span>
+          }
+          <button type="button" (click)="openEditList()" class="font-semibold text-primary hover:underline">Editar arancel</button>
+          @if (!(l.isDefault && l.professionalId === null)) {
+            <button type="button" (click)="archiveList()" class="font-semibold text-ink/60 hover:text-ink hover:underline">Archivar</button>
+          }
+        </div>
+      }
+    </div>
+
+    @if (selected(); as l) {
+      <div class="flex items-end gap-2">
+        @if (!editingVr()) {
+          <div>
+            <p class="text-xs font-medium text-muted">Valor referencial (V.R.)</p>
+            <p class="mt-1 text-sm font-semibold text-ink">{{ l.vrValueClp ? money(l.vrValueClp) : 'Sin V.R.' }}</p>
+          </div>
+          <button type="button" (click)="startVr()" class="rounded-lg border border-line px-3 py-2 text-sm font-medium text-primary hover:bg-primary/5">
+            {{ l.vrValueClp ? 'Cambiar' : 'Definir V.R.' }}
+          </button>
+        } @else {
+          <label class="block">
+            <span class="block text-xs font-medium text-muted">Nuevo V.R. en pesos</span>
+            <input type="number" inputmode="numeric" min="1" [value]="vrDraft()" (input)="vrDraft.set($any($event.target).value)"
+                   (keydown.enter)="saveVr()"
+                   class="mt-1 h-10 w-36 rounded-lg border border-line px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                   placeholder="Ej: 14500" />
+          </label>
+          <button type="button" (click)="saveVr()" [disabled]="savingVr()" class="h-10 rounded-lg bg-primary px-3 text-sm font-semibold text-white disabled:opacity-60">Guardar</button>
+          <button type="button" (click)="editingVr.set(false)" class="h-10 rounded-lg border border-line px-3 text-sm font-medium text-ink">Cancelar</button>
+        }
+      </div>
+    }
+  </div>
+  @if (editingVr()) {
+    <p class="mt-2 text-xs text-muted">Al cambiar el V.R., se recalculan solo las prestaciones con precio por V.R. Los precios fijos y los laboratorios no cambian.</p>
+  }
+
+  @if (error()) {
+    <div class="mt-4 flex items-center justify-between gap-3 rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">
+      {{ error() }}
+      <button type="button" (click)="error.set(null)" class="font-semibold underline">Cerrar</button>
+    </div>
+  }
+  @if (missingVr() > 0) {
+    <div class="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+      {{ missingVr() === 1 ? '1 prestación usa' : missingVr() + ' prestaciones usan' }} precio por V.R., pero este arancel no tiene V.R. Defínelo para que tengan precio.
+    </div>
+  }
+
+  <!-- Barra: filtrar + agregar -->
+  <div class="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <label class="relative sm:w-80">
+      <span class="sr-only">Filtrar prestaciones de este arancel</span>
+      <svg class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" /></svg>
+      <input type="search" [value]="filter()" (input)="filter.set($any($event.target).value)" placeholder="Filtrar por nombre o código"
+             class="h-10 w-full rounded-lg border border-line bg-white pl-9 pr-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" />
+    </label>
+    <button type="button" (click)="openAdd()" [disabled]="!selected()"
+            class="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-60">
+      <svg class="size-4" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+      Agregar prestación
+    </button>
+  </div>
+
+  <!-- Agregar prestación -->
+  @if (adding()) {
+    <div class="mt-4 rounded-xl border border-primary/30 bg-primary/5 p-4">
+      @if (!addService()) {
+        <label for="add-q" class="block text-sm font-medium text-ink">Busca la prestación que quieres agregar</label>
+        <input id="add-q" type="search" [value]="addQuery()" (input)="onAddQuery($any($event.target).value)" maxlength="100" autocomplete="off"
+               class="mt-1 h-10 w-full rounded-lg border border-line bg-white px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+               placeholder="Escribe al menos 2 letras" />
+        @if (addResults().length) {
+          <ul class="mt-2 divide-y divide-line overflow-hidden rounded-lg border border-line bg-white">
+            @for (s of addResults(); track s.id) {
+              <li>
+                <button type="button" (click)="pickService(s)" class="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm hover:bg-canvas">
+                  <span class="text-ink">{{ s.name }}</span>
+                  <span class="text-xs text-muted">{{ s.kind === 'laboratory' ? 'Laboratorio' : '' }}</span>
+                </button>
+              </li>
+            }
+          </ul>
+        } @else if (addQuery().trim().length >= 2) {
+          <p class="mt-2 text-sm text-muted">No hay prestaciones activas con ese nombre que no estén ya en este arancel.</p>
+        }
+        <button type="button" (click)="closeAdd()" class="mt-3 text-sm font-medium text-muted hover:text-ink">Cancelar</button>
+      } @else {
+        @let s = addService()!;
+        <p class="text-sm font-semibold text-ink">{{ s.name }}</p>
+        <ng-container *ngTemplateOutlet="priceEditor; context: { $implicit: s.id, kind: s.kind }" />
+      }
+    </div>
+  }
+
+  <!-- Tabla de precios -->
+  @if (loading()) {
+    <app-list-skeleton [rows]="8" [cols]="['36%', '14%', '16%', '12%']" label="Cargando precios…" />
+  } @else if (items().length === 0) {
+    <p class="mt-8 text-center text-sm text-muted">Este arancel todavía no tiene precios. Usa <strong>Agregar prestación</strong>.</p>
+  } @else if (groups().length === 0) {
+    <p class="mt-8 text-center text-sm text-muted">Ninguna prestación coincide con el filtro.</p>
+  } @else {
+    <div class="mt-4 space-y-5">
+      @for (g of groups(); track g.name) {
+        <section class="overflow-hidden rounded-xl border border-line bg-white">
+          <h2 class="bg-canvas px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-muted">{{ g.name }}</h2>
+          <ul class="divide-y divide-line">
+            @for (it of g.items; track it.service.id) {
+              <li class="px-4 py-3">
+                @if (editingId() !== it.service.id) {
+                  <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <div class="min-w-0 flex-1">
+                      <p class="font-medium text-ink">
+                        {{ it.service.name }}
+                        @if (!it.service.isActive) { <span class="ml-1 text-xs text-muted">(archivada)</span> }
+                      </p>
+                      <p class="text-xs text-muted">
+                        {{ modeLabel[it.pricingMode] }}{{ it.pricingMode === 'vr' ? ' · ' + it.vrUnits + ' u.' : '' }}
+                        {{ it.allowsDiscount ? '' : ' · sin descuento' }}
+                        {{ it.service.kind === 'laboratory' ? ' · laboratorio' : '' }}
+                      </p>
+                    </div>
+                    <p class="w-28 text-right font-semibold" [class]="it.effectivePriceClp === null ? 'text-amber-700' : 'text-ink'">
+                      {{ it.effectivePriceClp === null ? 'Falta V.R.' : money(it.effectivePriceClp) }}
+                    </p>
+                    <div class="flex gap-1">
+                      <button type="button" (click)="startEdit(it)" class="rounded-lg px-3 py-1.5 text-sm font-medium text-primary hover:bg-primary/5">Editar</button>
+                      <button type="button" (click)="remove(it)" class="rounded-lg px-3 py-1.5 text-sm font-medium text-ink/70 hover:bg-canvas">Quitar</button>
+                    </div>
+                  </div>
+                } @else {
+                  <p class="text-sm font-semibold text-ink">{{ it.service.name }}</p>
+                  <ng-container *ngTemplateOutlet="priceEditor; context: { $implicit: it.service.id, kind: it.service.kind }" />
+                }
+              </li>
+            }
+          </ul>
+        </section>
+      }
+    </div>
+  }
+
+  <!-- Aranceles archivados -->
+  <div class="mt-8 border-t border-line pt-4">
+    <button type="button" (click)="toggleArchived()" class="text-sm font-medium text-muted hover:text-ink" [attr.aria-expanded]="showArchived()">
+      {{ showArchived() ? 'Ocultar aranceles archivados' : 'Ver aranceles archivados' }}
+    </button>
+    @if (showArchived()) {
+      @if (archivedLists().length === 0) {
+        <p class="mt-2 text-sm text-muted">No hay aranceles archivados.</p>
+      } @else {
+        <ul class="mt-3 divide-y divide-line overflow-hidden rounded-xl border border-line bg-white">
+          @for (a of archivedLists(); track a.id) {
+            <li class="flex items-center justify-between px-4 py-3 text-sm">
+              <span class="text-ink">{{ a.name }}</span>
+              <button type="button" (click)="restoreList(a)" class="rounded-lg px-3 py-1.5 font-medium text-primary hover:bg-primary/5">Restaurar</button>
+            </li>
+          }
+        </ul>
+      }
+    }
+  </div>
+</div>
+
+<!-- Editor de precio (se usa al agregar y al editar) -->
+<ng-template #priceEditor let-serviceId let-kind="kind">
+  <div class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
+    <label class="block">
+      <span class="block text-xs font-medium text-muted">Modo</span>
+      <select [value]="draft().mode" (change)="patchDraft({ mode: $any($event.target).value, value: '' })"
+              class="mt-1 h-10 rounded-lg border border-line bg-white px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20">
+        <option value="fixed">Precio fijo</option>
+        <option value="vr" [disabled]="kind === 'laboratory'">Por V.R.{{ kind === 'laboratory' ? ' (no aplica a laboratorio)' : '' }}</option>
+      </select>
+    </label>
+    <label class="block">
+      <span class="block text-xs font-medium text-muted">{{ draft().mode === 'fixed' ? 'Precio en pesos' : 'Unidades V.R.' }}</span>
+      <input type="number" [attr.step]="draft().mode === 'fixed' ? 1 : 0.01" min="0" [value]="draft().value"
+             (input)="patchDraft({ value: $any($event.target).value })" (keydown.enter)="saveRow(serviceId)"
+             class="mt-1 h-10 w-40 rounded-lg border border-line px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+             [placeholder]="draft().mode === 'fixed' ? 'Ej: 45000' : 'Ej: 6.9'" />
+    </label>
+    <label class="flex h-10 items-center gap-2 text-sm text-ink">
+      <input type="checkbox" [checked]="draft().allowsDiscount" (change)="patchDraft({ allowsDiscount: $any($event.target).checked })" class="size-4 accent-primary" />
+      Permite descuento
+    </label>
+    <p class="h-10 content-center text-sm text-muted sm:ml-auto">
+      Precio final: <strong class="text-ink">{{ money(preview()) }}</strong>
+    </p>
+  </div>
+  @if (rowError()) { <p class="mt-2 text-sm text-danger" role="alert">{{ rowError() }}</p> }
+  <div class="mt-3 flex gap-2">
+    <button type="button" (click)="saveRow(serviceId)" [disabled]="savingRow()" class="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white disabled:opacity-60">
+      {{ savingRow() ? 'Guardando…' : 'Guardar precio' }}
+    </button>
+    <button type="button" (click)="adding() ? closeAdd() : cancelEdit()" class="rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink">Cancelar</button>
+  </div>
+</ng-template>
+
+<!-- Panel lateral: crear / editar arancel -->
+@if (listPanelOpen()) {
+  <div class="fixed inset-0 z-40 bg-ink/40" (click)="closeListPanel()" aria-hidden="true"></div>
+  <aside class="fixed inset-y-0 right-0 z-50 flex w-full max-w-md flex-col bg-white shadow-xl" role="dialog" aria-modal="true" aria-labelledby="pl-title">
+    <div class="flex items-center justify-between border-b border-line px-5 py-4">
+      <h2 id="pl-title" class="text-lg font-bold text-ink">{{ editingList() ? 'Editar arancel' : 'Nuevo arancel' }}</h2>
+      <button type="button" (click)="closeListPanel()" class="rounded-lg p-2 text-muted hover:bg-canvas" aria-label="Cerrar">
+        <svg class="size-5" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" /></svg>
+      </button>
+    </div>
+
+    <form [formGroup]="listForm" (ngSubmit)="saveList()" novalidate class="flex flex-1 flex-col overflow-y-auto">
+      <div class="flex-1 space-y-5 p-5">
+        @if (listError()) {
+          <div class="rounded-lg border border-danger/20 bg-danger/5 px-4 py-3 text-sm text-danger" role="alert">{{ listError() }}</div>
+        }
+
+        <div>
+          <label for="pl-name" class="block text-sm font-medium text-ink">Nombre <span class="text-danger" aria-hidden="true">*</span></label>
+          <input id="pl-name" type="text" formControlName="name" [attr.maxlength]="L.priceListName" autocomplete="off"
+                 [attr.aria-invalid]="listInvalid('name')"
+                 class="mt-1 h-11 w-full rounded-lg border border-line px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 aria-[invalid=true]:border-danger"
+                 placeholder="Ej: Promoción verano 2027" />
+          @if (listInvalid('name')) {
+            <p class="mt-1 text-xs text-danger">{{ listForm.controls.name.hasError('required') ? 'El nombre es obligatorio.' : 'Máximo ' + L.priceListName + ' caracteres.' }}</p>
+          }
+        </div>
+
+        <label class="flex items-start gap-3 rounded-lg border border-line p-3 has-[:disabled]:opacity-70">
+          <input type="checkbox" formControlName="isDefault" (change)="onDefaultChange($any($event.target).checked)" class="mt-0.5 size-4 accent-primary" />
+          <span class="text-sm">
+            <span class="block font-medium text-ink">Arancel predeterminado de la clínica</span>
+            <span class="block text-muted">
+              @if (editingList()?.isDefault) {
+                Ya es el predeterminado. Para cambiarlo, marca otro arancel como predeterminado.
+              } @else {
+                Se usará cuando no se elija otro. El predeterminado actual dejará de serlo. No puede tener vigencia.
+              }
+            </span>
+          </span>
+        </label>
+
+        <fieldset [disabled]="listForm.controls.isDefault.value">
+          <legend class="text-sm font-medium text-ink">Vigencia <span class="font-normal text-muted">(opcional, para promociones)</span></legend>
+          <div class="mt-2 grid gap-3 sm:grid-cols-2">
+            <div>
+              <label for="pl-from" class="block text-xs text-muted">Desde</label>
+              <app-date-picker inputId="pl-from" formControlName="validFrom" class="mt-1"
+                               [max]="listForm.controls.validTo.value || null" placeholder="Sin fecha de inicio" />
+            </div>
+            <div>
+              <label for="pl-to" class="block text-xs text-muted">Hasta</label>
+              <app-date-picker inputId="pl-to" formControlName="validTo" class="mt-1"
+                               [min]="listForm.controls.validFrom.value || null" placeholder="Sin fecha de término" />
+            </div>
+          </div>
+          @if (listForm.hasError('rangeInverted')) { <p class="mt-1 text-xs text-danger">"Hasta" no puede ser anterior a "Desde".</p> }
+          @if (listForm.hasError('defaultWithValidity')) { <p class="mt-1 text-xs text-danger">Un arancel predeterminado no puede tener vigencia.</p> }
+          <p class="mt-1 text-xs text-muted">Ambas fechas se incluyen. Fuera de ese rango, el arancel no se aplica.</p>
+        </fieldset>
+
+        <div>
+          <label for="pl-vr" class="block text-sm font-medium text-ink">Valor referencial (V.R.)</label>
+          <input id="pl-vr" type="number" inputmode="numeric" min="1" formControlName="vrValueClp" [attr.aria-invalid]="listInvalid('vrValueClp')"
+                 class="mt-1 h-11 w-48 rounded-lg border border-line px-3 text-sm text-ink focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 aria-[invalid=true]:border-danger"
+                 placeholder="Ej: 14500" />
+          @if (listInvalid('vrValueClp')) { <p class="mt-1 text-xs text-danger">Número entero de pesos, mayor que 0.</p> }
+          <p class="mt-1 text-xs text-muted">Opcional. Solo hace falta si usarás precios por V.R. en este arancel.</p>
+        </div>
+      </div>
+
+      <div class="flex gap-3 border-t border-line p-5">
+        <button type="button" (click)="closeListPanel()" class="flex-1 rounded-lg border border-line py-2.5 text-sm font-medium text-ink hover:bg-canvas">Cancelar</button>
+        <button type="submit" [disabled]="savingList()" class="flex-1 rounded-lg bg-primary py-2.5 text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-60">
+          {{ savingList() ? 'Guardando…' : (editingList() ? 'Guardar cambios' : 'Crear arancel') }}
+        </button>
+      </div>
+    </form>
+  </aside>
+}

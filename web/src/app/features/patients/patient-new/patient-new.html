@@ -98,7 +98,7 @@
 
       <div class="sm:col-span-3">
         <label class="field-label" for="birthDate">Fecha de nacimiento</label>
-        <input id="birthDate" type="date" formControlName="birthDate" [max]="today" class="field-input" [class.is-invalid]="invalid('birthDate')" />
+        <app-date-picker inputId="birthDate" formControlName="birthDate" [max]="today" [invalid]="invalid('birthDate')" placeholder="Elegir fecha" />
         @if (invalid('birthDate')) { <p class="field-error">La fecha no puede ser futura.</p> }
       </div>
 
