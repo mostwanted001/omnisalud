@@ -4,6 +4,7 @@ import { PATIENT_LIMITS } from '../../../../shared/src/patients';
 import { createValidationPipe } from '../../app.setup';
 import { CreatePatientDto } from './create-patient.dto';
 import { ListPatientsQueryDto } from './list-patients-query.dto';
+import { SearchPatientsDto } from './search-patients.dto';
 import { UpdatePatientDto } from './update-patient.dto';
 
 const pipe = createValidationPipe();
@@ -12,6 +13,7 @@ const query: ArgumentMetadata = { type: 'query', metatype: ListPatientsQueryDto 
 
 const createDto = (v: object) => pipe.transform(v, body(CreatePatientDto)) as Promise<CreatePatientDto>;
 const updateDto = (v: object) => pipe.transform(v, body(UpdatePatientDto)) as Promise<UpdatePatientDto>;
+const searchDto = (v: unknown) => pipe.transform(v, body(SearchPatientsDto)) as Promise<SearchPatientsDto>;
 const listQuery = (v: object) => pipe.transform(v, query) as Promise<ListPatientsQueryDto>;
 
 /** Corazón + selector de variación: se ve como uno, pero son 2 code points */
@@ -174,6 +176,45 @@ describe.each([
     await expect(parse({ [key]: exact })).resolves.toMatchObject({ [key]: exact });
     await expect(parse({ [key]: `${exact}a` })).rejects.toBeInstanceOf(BadRequestException);
     await expect(parse({ [key]: HEART.repeat(max) })).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('SearchPatientsDto', () => {
+  it('valores por defecto, también sin body', async () => {
+    for (const v of [{}, undefined]) {
+      const dto = await searchDto(v);
+      expect(dto).toMatchObject({ page: 1, limit: 20, archived: false });
+      expect(dto.q).toBeUndefined();
+    }
+  });
+
+  it('acepta todos los campos y recorta q', async () => {
+    expect(await searchDto({ q: '  pérez ', page: 3, limit: 50, archived: true }))
+      .toEqual({ q: 'pérez', page: 3, limit: 50, archived: true });
+  });
+
+  it.each([
+    ['limit 0', { limit: 0 }],
+    ['limit 51', { limit: 51 }],
+    ['limit texto', { limit: '10' }],
+    ['limit null', { limit: null }],
+    ['page 0', { page: 0 }],
+    ['page 10001', { page: 10_001 }],
+    ['page no entero', { page: 1.5 }],
+    ['page texto', { page: '2' }],
+    ['page null', { page: null }],
+    ['archived texto', { archived: 'true' }],
+    ['archived null', { archived: null }],
+    ['q null', { q: null }],
+    ['q numérico', { q: 123 }],
+    ['q array', { q: ['a', 'b'] }],
+    ['q de 101 caracteres', { q: 'a'.repeat(101) }],
+    ['q con NUL', { q: `pé${String.fromCodePoint(0)}rez` }],
+    ['q con salto de línea', { q: 'pérez\nsoto' }],
+    ['q de 100 corazones (200 code points)', { q: HEART.repeat(100) }],
+    ['campo desconocido', { clinicId: 'x' }],
+  ])('400: %s', async (_label, v) => {
+    await expect(searchDto(v)).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 

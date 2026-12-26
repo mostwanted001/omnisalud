@@ -7,6 +7,7 @@ import { DatabaseService, type Tx } from '../db/database.service';
 import { patients, PATIENTS_DOCUMENT_UNIQUE } from '../db/schema';
 import type { CreatePatientDto } from './dto/create-patient.dto';
 import type { ListPatientsQueryDto } from './dto/list-patients-query.dto';
+import type { SearchPatientsDto } from './dto/search-patients.dto';
 import type { UpdatePatientDto } from './dto/update-patient.dto';
 import { parseInternalNumberQuery, rutSearchVariant } from './patient-search';
 
@@ -70,7 +71,8 @@ const DUPLICATE_DOCUMENT = 'Ya existe un paciente con ese documento en la clíni
 export class PatientsService {
   constructor(private readonly db: DatabaseService) {}
 
-  async list(ctx: AuthUser, query: ListPatientsQueryDto) {
+  /** GET /patients y POST /patients/search */
+  async list(ctx: AuthUser, query: ListPatientsQueryDto | SearchPatientsDto) {
     const { page, limit, archived } = query;
     const q = query.q?.trim();
 

@@ -183,6 +183,19 @@ function list(app: INestApplication<App>, u: FixtureUser, query: Record<string, 
     .set('Authorization', `Bearer ${tokenOf(app, u)}`);
 }
 
+/** POST /patients/search. body sin tipo estricto: también se prueban cuerpos inválidos */
+function search(app: INestApplication<App>, u: FixtureUser, body: object = {}): request.Test {
+  if ('q' in body) remember(body.q);
+  return request(app.getHttpServer())
+    .post('/patients/search')
+    .set('Authorization', `Bearer ${tokenOf(app, u)}`)
+    .send(body);
+}
+
+type Find = (app: INestApplication<App>, u: FixtureUser, filters?: Record<string, string | number | boolean>) => request.Test;
+/** Las dos formas de listar: deben cumplir exactamente los mismos casos */
+const LISTINGS: [string, Find][] = [['GET /patients', list], ['POST /patients/search', search]];
+
 function archive(app: INestApplication<App>, u: FixtureUser, id: string): request.Test {
   return patch(app, u, id, {}, '/archive');
 }
@@ -201,10 +214,12 @@ async function create(app: INestApplication<App>, u: FixtureUser, over: Body = {
 }
 
 /** Todos los ids visibles en el listado (recorre todas las páginas) */
-async function allIds(app: INestApplication<App>, u: FixtureUser, query: Record<string, string | number | boolean> = {}) {
+async function allIds(
+  find: Find, app: INestApplication<App>, u: FixtureUser, query: Record<string, string | number | boolean> = {},
+) {
   const ids: string[] = [];
   for (let page = 1; page <= 100; page++) {
-    const res = await list(app, u, { ...query, limit: 50, page }).expect(200);
+    const res = await find(app, u, { ...query, limit: 50, page }).expect(200);
     ids.push(...(res.body.items as { id: string }[]).map((p) => p.id));
     if (page * 50 >= res.body.total) break;
   }
@@ -306,39 +321,44 @@ describe('Pacientes (e2e) - aislamiento A/B', () => {
     expect(res.body.isActive).toBe(true);
   });
 
-  it('listado de A (activos y archivados, todas las páginas) nunca trae pacientes de B', async () => {
-    const active = await allIds(app(), USERS.aAdmin);
-    const archived = await allIds(app(), USERS.aAdmin, { archived: true });
-    expect(active).toContain(pA.id);
-    for (const id of [pB.id, pBOnly.id]) {
-      expect(active).not.toContain(id);
-      expect(archived).not.toContain(id);
-    }
-  });
+  describe.each(LISTINGS)('%s', (_route, find) => {
+    it('listado de A (activos y archivados, todas las páginas) nunca trae pacientes de B', async () => {
+      const active = await allIds(find, app(), USERS.aAdmin);
+      const archived = await allIds(find, app(), USERS.aAdmin, { archived: true });
+      expect(active).toContain(pA.id);
+      for (const id of [pB.id, pBOnly.id]) {
+        expect(active).not.toContain(id);
+        expect(archived).not.toContain(id);
+      }
+    });
 
-  it.each([
-    ['RUT exacto normalizado', () => rut(onlyBRut)],
-    ['RUT con puntos', () => rutDotted(onlyBRut)],
-    ['cuerpo del RUT', () => String(onlyBRut)],
-    ['nombre del paciente de B', () => bName],
-  ])('q = %s de un paciente de B → 0 resultados para A', async (_n, q) => {
-    const res = await list(app(), USERS.aAdmin, { q: q() }).expect(200);
-    expect(res.body.total).toBe(0);
-    expect(res.body.items).toEqual([]);
-  });
+    it.each([
+      ['RUT exacto normalizado', () => rut(onlyBRut)],
+      ['RUT con puntos', () => rutDotted(onlyBRut)],
+      ['cuerpo del RUT', () => String(onlyBRut)],
+      ['nombre del paciente de B', () => bName],
+    ])('q = %s de un paciente de B → 0 resultados para A, y B sí lo encuentra', async (_n, q) => {
+      const res = await find(app(), USERS.aAdmin, { q: q() }).expect(200);
+      expect(res.body.total).toBe(0);
+      expect(res.body.items).toEqual([]);
+      expect((await find(app(), USERS.bAdmin, { q: q() }).expect(200)).body.total).toBe(1);
+    });
 
-  it('q = RUT compartido → A solo ve su propio paciente', async () => {
-    const res = await list(app(), USERS.aAdmin, { q: rut(sharedRut) }).expect(200);
-    expect((res.body.items as { id: string }[]).map((p) => p.id)).toEqual([pA.id]);
-  });
+    it('q = RUT compartido, con o sin puntos → A solo ve su propio paciente', async () => {
+      for (const q of [rut(sharedRut), rutDotted(sharedRut)]) {
+        const res = await find(app(), USERS.aAdmin, { q }).expect(200);
+        expect((res.body.items as { id: string }[]).map((p) => p.id)).toEqual([pA.id]);
+      }
+    });
 
-  it('q = internal_number de pacientes de B → nunca devuelve sus ids', async () => {
-    for (const p of [pB, pBOnly]) {
-      const res = await list(app(), USERS.aAdmin, { q: String(p.internalNumber) }).expect(200);
-      const ids = (res.body.items as { id: string }[]).map((x) => x.id);
-      expect(ids).not.toContain(pB.id);
-      expect(ids).not.toContain(pBOnly.id);
-    }
+    it('q = internal_number de pacientes de B → nunca devuelve sus ids', async () => {
+      for (const p of [pB, pBOnly]) {
+        const res = await find(app(), USERS.aAdmin, { q: String(p.internalNumber) }).expect(200);
+        const ids = (res.body.items as { id: string }[]).map((x) => x.id);
+        expect(ids).not.toContain(pB.id);
+        expect(ids).not.toContain(pBOnly.id);
+      }
+    });
   });
 });
 
@@ -419,37 +439,44 @@ describe('Pacientes (e2e) - búsqueda', () => {
 
   const idsOf = (res: request.Response) => (res.body.items as { id: string }[]).map((p) => p.id);
 
-  it('control: q = apellido común → los 6', async () => {
-    const res = await list(app(), USERS.aAdmin, { q: tag }).expect(200);
-    expect(res.body.total).toBe(6);
-  });
+  describe.each(LISTINGS)('%s', (_route, find) => {
+    it('control: q = apellido común → los 6', async () => {
+      const res = await find(app(), USERS.aAdmin, { q: tag }).expect(200);
+      expect(res.body.total).toBe(6);
+    });
 
-  it.each([
-    ['%', 'pct'],
-    ['_', 'und'],
-    ['\\', 'bs'],
-    ['Por%', 'pct'],
-    ['Por%ciento', 'pct'],
-    ['Guion_bajo', 'und'],
-    ['Barra\\inv', 'bs'],
-    ['%ciento', 'pct'],
-  ])('q = %j es literal: solo el paciente que lo contiene', async (q, key) => {
-    const res = await list(app(), USERS.aAdmin, { q, limit: 50 }).expect(200);
-    expect(idsOf(res)).toEqual([created[key].id]);
-    expect(res.body.total).toBe(1);
-  });
+    it('q = nombre y apellido, sin distinguir mayúsculas → solo ese paciente', async () => {
+      const res = await find(app(), USERS.aAdmin, { q: `barrainv ${tag.toLowerCase()}` }).expect(200);
+      expect(idsOf(res)).toEqual([created.bsCtl.id]);
+    });
 
-  it('q de solo dígitos encuentra por internal_number (también con ceros a la izquierda)', async () => {
-    const p = created.pctCtl;
-    for (const q of [String(p.internalNumber), `00${p.internalNumber}`]) {
-      const res = await list(app(), USERS.aAdmin, { q, limit: 50 }).expect(200);
-      expect(idsOf(res)).toContain(p.id);
-    }
-  });
+    it.each([
+      ['%', 'pct'],
+      ['_', 'und'],
+      ['\\', 'bs'],
+      ['Por%', 'pct'],
+      ['Por%ciento', 'pct'],
+      ['Guion_bajo', 'und'],
+      ['Barra\\inv', 'bs'],
+      ['%ciento', 'pct'],
+    ])('q = %j es literal: solo el paciente que lo contiene', async (q, key) => {
+      const res = await find(app(), USERS.aAdmin, { q, limit: 50 }).expect(200);
+      expect(idsOf(res)).toEqual([created[key].id]);
+      expect(res.body.total).toBe(1);
+    });
 
-  it('q enorme de dígitos (fuera de int4) → 200 sin error de Postgres', async () => {
-    const res = await list(app(), USERS.aAdmin, { q: '99999999999999999999' }).expect(200);
-    expectNoLeaks(res.body);
+    it('q de solo dígitos encuentra por internal_number (también con ceros a la izquierda)', async () => {
+      const p = created.pctCtl;
+      for (const q of [String(p.internalNumber), `00${p.internalNumber}`]) {
+        const res = await find(app(), USERS.aAdmin, { q, limit: 50 }).expect(200);
+        expect(idsOf(res)).toContain(p.id);
+      }
+    });
+
+    it('q enorme de dígitos (fuera de int4) → 200 sin error de Postgres', async () => {
+      const res = await find(app(), USERS.aAdmin, { q: '99999999999999999999' }).expect(200);
+      expectNoLeaks(res.body);
+    });
   });
 });
 
@@ -470,10 +497,12 @@ describe('Pacientes (e2e) - roles y archivado', () => {
     ['dentist', USERS.aToggle],
     ['assistant', USERS.aRoleChange],
     ['admin', USERS.aAdmin],
-  ])('%s: puede crear, ver, listar y editar', async (_r, u) => {
+  ])('%s: puede crear, ver, listar, buscar y editar', async (_r, u) => {
     const p = await create(app(), u);
     await get(app(), u, p.id).expect(200);
     await list(app(), u).expect(200);
+    const found = await search(app(), u, { q: p.documentNumber }).expect(200);
+    expect((found.body.items as { id: string }[]).map((x) => x.id)).toEqual([p.id]);
     const res = await patch(app(), u, p.id, { notes: `Nota de prueba ${RUN}` }).expect(200);
     expect(res.body.notes).toBe(`Nota de prueba ${RUN}`);
   });
@@ -547,65 +576,104 @@ describe('Pacientes (e2e) - paginación y archivados', () => {
 
   const idsOf = (res: request.Response) => (res.body.items as { id: string }[]).map((p) => p.id);
 
-  it('limit por defecto 20, total correcto, page y limit en la respuesta', async () => {
-    const res = await list(app(), USERS.aAdmin, { q: tag }).expect(200);
-    expect(res.body.items).toHaveLength(20);
-    expect(res.body.total).toBe(22);
-    expect(res.body.page).toBe(1);
-    expect(res.body.limit).toBe(20);
+  describe.each(LISTINGS)('%s', (_route, find) => {
+    it('limit por defecto 20, total correcto, page y limit en la respuesta', async () => {
+      const res = await find(app(), USERS.aAdmin, { q: tag }).expect(200);
+      expect(res.body.items).toHaveLength(20);
+      expect(res.body.total).toBe(22);
+      expect(res.body.page).toBe(1);
+      expect(res.body.limit).toBe(20);
+    });
+
+    it('page 2 trae el resto; limit 50 es el máximo y coincide con páginas concatenadas', async () => {
+      const p1 = await find(app(), USERS.aAdmin, { q: tag }).expect(200);
+      const p2 = await find(app(), USERS.aAdmin, { q: tag, page: 2 }).expect(200);
+      const all = await find(app(), USERS.aAdmin, { q: tag, limit: 50 }).expect(200);
+      expect(p2.body.items).toHaveLength(2);
+      expect([...idsOf(p1), ...idsOf(p2)]).toEqual(idsOf(all));
+      expect(new Set(idsOf(all)).size).toBe(22);
+    });
+
+    it('page fuera de rango → items vacío con el total real', async () => {
+      const res = await find(app(), USERS.aAdmin, { q: tag, page: 9 }).expect(200);
+      expect(res.body.items).toEqual([]);
+      expect(res.body.total).toBe(22);
+    });
+
+    it('orden estable: apellido, nombre, id (repetir da el mismo orden)', async () => {
+      const r1 = await find(app(), USERS.aAdmin, { q: tag, limit: 50 }).expect(200);
+      const r2 = await find(app(), USERS.aAdmin, { q: tag, limit: 50 }).expect(200);
+      expect(idsOf(r1)).toEqual(idsOf(r2));
+      const items = r1.body.items as { id: string; firstName: string }[];
+      const sorted = [...items].sort((x, y) =>
+        x.firstName === y.firstName ? (x.id < y.id ? -1 : 1) : x.firstName < y.firstName ? -1 : 1);
+      expect(items.map((p) => p.id)).toEqual(sorted.map((p) => p.id));
+    });
+
+    it('archived=true trae solo archivados; por defecto solo activos', async () => {
+      const arch = await find(app(), USERS.aAdmin, { q: tag, archived: true, limit: 50 }).expect(200);
+      expect(idsOf(arch).sort()).toEqual([...archivedIds].sort());
+      expect((arch.body.items as { isActive: boolean }[]).every((p) => p.isActive === false)).toBe(true);
+      const act = await find(app(), USERS.aAdmin, { q: tag, limit: 50 }).expect(200);
+      expect((act.body.items as { isActive: boolean }[]).every((p) => p.isActive === true)).toBe(true);
+      for (const id of archivedIds) expect(idsOf(act)).not.toContain(id);
+      const explicit = await find(app(), USERS.aAdmin, { q: tag, archived: false, limit: 50 }).expect(200);
+      expect(idsOf(explicit)).toEqual(idsOf(act));
+    });
+
+    it.each([
+      ['limit=51', { limit: 51 }],
+      ['limit=0', { limit: 0 }],
+      ['limit=abc', { limit: 'abc' }],
+      ['page=0', { page: 0 }],
+      ['page=10001', { page: 10_001 }],
+      ['archived=yes', { archived: 'yes' }],
+      ['q de 101 caracteres', { q: 'x'.repeat(101) }],
+      ['q con NUL', { q: 'QA\u0000nulo' }],
+      ['q con salto de línea', { q: 'QA\nlínea' }],
+      ['q = 100 corazones (200 caracteres en Postgres)', { q: HEART.repeat(100) }],
+      ['parámetro extra clinicId', { clinicId: CLINIC_B.id }],
+    ])('%s → 400', async (_n, query) => {
+      const res = await find(app(), USERS.aAdmin, query as Record<string, string | number>).expect(400);
+      expectNoLeaks(res.body);
+    });
   });
 
-  it('page 2 trae el resto; limit 50 es el máximo y coincide con páginas concatenadas', async () => {
-    const p1 = await list(app(), USERS.aAdmin, { q: tag }).expect(200);
-    const p2 = await list(app(), USERS.aAdmin, { q: tag, page: 2 }).expect(200);
-    const all = await list(app(), USERS.aAdmin, { q: tag, limit: 50 }).expect(200);
-    expect(p2.body.items).toHaveLength(2);
-    expect([...idsOf(p1), ...idsOf(p2)]).toEqual(idsOf(all));
-    expect(new Set(idsOf(all)).size).toBe(22);
+  it('GET y POST search devuelven exactamente lo mismo para los mismos filtros', async () => {
+    const cases: Record<string, string | number | boolean>[] = [
+      {}, { q: tag }, { q: `  ${tag} ` }, { q: '' }, { q: tag, page: 2, limit: 7 }, { q: tag, archived: true },
+    ];
+    for (const filters of cases) {
+      const viaGet = await list(app(), USERS.aAdmin, filters).expect(200);
+      const viaPost = await search(app(), USERS.aAdmin, filters).expect(200);
+      expect(viaPost.body).toEqual(viaGet.body);
+    }
   });
 
-  it('page fuera de rango → items vacío con el total real', async () => {
-    const res = await list(app(), USERS.aAdmin, { q: tag, page: 9 }).expect(200);
-    expect(res.body.items).toEqual([]);
-    expect(res.body.total).toBe(22);
+  it('POST search sin body → 200 con los valores por defecto', async () => {
+    const res = await request(app().getHttpServer())
+      .post('/patients/search')
+      .set('Authorization', `Bearer ${tokenOf(app(), USERS.aAdmin)}`)
+      .expect(200);
+    expect(res.body).toMatchObject({ page: 1, limit: 20 });
   });
 
-  it('orden estable: apellido, nombre, id (repetir da el mismo orden)', async () => {
-    const r1 = await list(app(), USERS.aAdmin, { q: tag, limit: 50 }).expect(200);
-    const r2 = await list(app(), USERS.aAdmin, { q: tag, limit: 50 }).expect(200);
-    expect(idsOf(r1)).toEqual(idsOf(r2));
-    const items = r1.body.items as { id: string; firstName: string }[];
-    const sorted = [...items].sort((x, y) =>
-      x.firstName === y.firstName ? (x.id < y.id ? -1 : 1) : x.firstName < y.firstName ? -1 : 1);
-    expect(items.map((p) => p.id)).toEqual(sorted.map((p) => p.id));
-  });
-
-  it('archived=true trae solo archivados; por defecto solo activos', async () => {
-    const arch = await list(app(), USERS.aAdmin, { q: tag, archived: true, limit: 50 }).expect(200);
-    expect(idsOf(arch).sort()).toEqual([...archivedIds].sort());
-    expect((arch.body.items as { isActive: boolean }[]).every((p) => p.isActive === false)).toBe(true);
-    const act = await list(app(), USERS.aAdmin, { q: tag, limit: 50 }).expect(200);
-    expect((act.body.items as { isActive: boolean }[]).every((p) => p.isActive === true)).toBe(true);
-    for (const id of archivedIds) expect(idsOf(act)).not.toContain(id);
-    const explicit = await list(app(), USERS.aAdmin, { q: tag, archived: false, limit: 50 }).expect(200);
-    expect(idsOf(explicit)).toEqual(idsOf(act));
-  });
-
+  // Solo posibles en un body JSON: tipos que la query no puede expresar
   it.each([
-    ['limit=51', { limit: 51 }],
-    ['limit=0', { limit: 0 }],
-    ['limit=abc', { limit: 'abc' }],
-    ['page=0', { page: 0 }],
-    ['page=10001', { page: 10_001 }],
-    ['archived=yes', { archived: 'yes' }],
-    ['q de 101 caracteres', { q: 'x'.repeat(101) }],
-    ['q con NUL', { q: 'QA\u0000nulo' }],
-    ['q con salto de línea', { q: 'QA\nlínea' }],
-    ['q = 100 corazones (200 caracteres en Postgres)', { q: HEART.repeat(100) }],
-    ['parámetro extra clinicId', { clinicId: CLINIC_B.id }],
-  ])('%s → 400', async (_n, query) => {
-    const res = await list(app(), USERS.aAdmin, query as Record<string, string | number>).expect(400);
+    ['page null', { page: null }],
+    ['limit null', { limit: null }],
+    ['archived null', { archived: null }],
+    ['q null', { q: null }],
+    ['page texto', { page: '1' }],
+    ['archived texto', { archived: 'true' }],
+    ['page decimal', { page: 1.5 }],
+    ['q objeto', { q: { a: 1 } }],
+    ['body array vacío', []],
+    ['body array con un filtro', [{ q: 'x' }]],
+  ])('POST search con %s → 400', async (_n, body) => {
+    const res = await search(app(), USERS.aAdmin, body);
     expectNoLeaks(res.body);
+    expect(res.status).toBe(400);
   });
 });
 
@@ -688,9 +756,11 @@ describe('Pacientes (e2e) - validación del body', () => {
     expectNoInternalFields(created);
     expectNoInternalFields((await get(app(), USERS.aAdmin, created.id).expect(200)).body);
     expectNoInternalFields((await patch(app(), USERS.aAdmin, created.id, { city: 'Ciudadqa' }).expect(200)).body);
-    const res = await list(app(), USERS.aAdmin, { limit: 5 }).expect(200);
-    expect(Object.keys(res.body).sort()).toEqual(['items', 'limit', 'page', 'total']);
-    for (const item of res.body.items as Record<string, unknown>[]) expectNoInternalFields(item);
+    for (const [, find] of LISTINGS) {
+      const res = await find(app(), USERS.aAdmin, { limit: 5 }).expect(200);
+      expect(Object.keys(res.body).sort()).toEqual(['items', 'limit', 'page', 'total']);
+      for (const item of res.body.items as Record<string, unknown>[]) expectNoInternalFields(item);
+    }
   });
 
   it('celular en formato local "9 1234 5678" → 201 normalizado a E.164', async () => {
@@ -745,6 +815,7 @@ describe('Pacientes (e2e) - validación del body', () => {
   it('sin token → 401 en todas las rutas', async () => {
     const s = app().getHttpServer();
     await request(s).get('/patients').expect(401);
+    await request(s).post('/patients/search').send({}).expect(401);
     await request(s).get(`/patients/${existing.id}`).expect(401);
     await request(s).post('/patients').send(patientBody()).expect(401);
     await request(s).patch(`/patients/${existing.id}`).send({ notes: 'x' }).expect(401);
@@ -838,12 +909,15 @@ describe('Pacientes (e2e) - logs', () => {
     await patch(app(), u, USERS.bAdmin.id, { notes: sentinel() }).expect(404);
     expect((await list(app(), u, { q: body.lastName as string }).expect(200)).body.total).toBe(1);
     await list(app(), u, { q: `${sentinel()}\u0000` }).expect(400);
+    expect((await search(app(), u, { q: body.lastName }).expect(200)).body.total).toBe(1);
+    await search(app(), u, { q: `${sentinel()}\u0000` }).expect(400);
     const server = app().getHttpServer();
     await request(server).get('/patients').query({ q: sentinel() }).expect(401);
+    await request(server).post('/patients/search').send({ q: sentinel() }).expect(401);
     await request(server).get('/no-existe').query({ q: sentinel() }).expect(404);
 
     const lines = logger.lines.slice(from).filter((l) => l.includes(' rid='));
-    expect(lines).toHaveLength(8); // una por cada respuesta de error: la captura funciona
+    expect(lines).toHaveLength(10); // una por cada respuesta de error: la captura funciona
     expect([...logger.lines, ...consoleLines].join('\n')).not.toMatch(/centinela/i);
   });
 
@@ -852,6 +926,7 @@ describe('Pacientes (e2e) - logs', () => {
     // Hubo 4xx en la suite: el filtro global las loguea como warn con la ruta patrón
     expect(logged).toMatch(/PATCH \/patients\/:id 404 rid=/);
     expect(logged).toMatch(/GET \/patients 400 rid=/);
+    expect(logged).toMatch(/POST \/patients\/search 400 rid=/);
     expect(sensitive.size).toBeGreaterThan(50);
     // Sin los rid: son UUID aleatorios y pueden contener por azar un valor corto ("0012")
     const withoutRids = logged.replace(/ rid=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, ' rid=');
