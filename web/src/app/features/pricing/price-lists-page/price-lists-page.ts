@@ -16,6 +16,13 @@ import { ConfirmService } from '../../../shared/ui/confirm.service';
 import { ToastService } from '../../../shared/ui/toast.service';
 
 const clp = new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 });
+/** 'YYYY-MM-DD' → '25 dic 2026' (sin zona horaria, igual que el selector de fecha) */
+const dateFmt = new Intl.DateTimeFormat('es-CL', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+function shortDate(iso: string | null): string {
+  if (!iso) return '…';
+  const [y, m, d] = iso.split('-').map(Number);
+  return dateFmt.format(new Date(Date.UTC(y, m - 1, d)));
+}
 
 /** Fecha local de hoy en YYYY-MM-DD */
 function todayISO(): string {
@@ -326,7 +333,7 @@ export class PriceListsPage {
   listLabel(l: PriceList): string {
     const parts = [l.name];
     if (l.isDefault) parts.push('· por defecto');
-    if (l.validFrom || l.validTo) parts.push(`· ${l.validFrom ?? '…'} a ${l.validTo ?? '…'}`);
+    if (l.validFrom || l.validTo) parts.push(`· ${shortDate(l.validFrom)} al ${shortDate(l.validTo)}`);
     return parts.join(' ');
   }
 
@@ -479,6 +486,11 @@ export class PriceListsPage {
   }
 
   // ---------- Formato ----------
+  /** Para la plantilla */
+  date(iso: string | null): string {
+    return shortDate(iso);
+  }
+
   money(v: number | null): string {
     return v === null ? '—' : clp.format(v);
   }

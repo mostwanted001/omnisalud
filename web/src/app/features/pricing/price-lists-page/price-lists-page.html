@@ -37,11 +37,11 @@
         <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
           @switch (validity()) {
             @case ('active') { <span class="rounded-full bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-700">Vigente</span> }
-            @case ('scheduled') { <span class="rounded-full bg-sky-50 px-2 py-0.5 font-semibold text-sky-700">Programado · desde {{ l.validFrom }}</span> }
-            @case ('expired') { <span class="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">Vencido · hasta {{ l.validTo }}</span> }
+            @case ('scheduled') { <span class="rounded-full bg-sky-50 px-2 py-0.5 font-semibold text-sky-700">Programado · desde {{ date(l.validFrom) }}</span> }
+            @case ('expired') { <span class="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-800">Vencido · hasta {{ date(l.validTo) }}</span> }
           }
           @if (l.validFrom || l.validTo) {
-            <span class="text-muted">{{ l.validFrom ?? '…' }} → {{ l.validTo ?? '…' }}</span>
+            <span class="text-muted">{{ date(l.validFrom) }} → {{ date(l.validTo) }}</span>
           }
           <button type="button" (click)="openEditList()" class="font-semibold text-primary hover:underline">Editar arancel</button>
           @if (!(l.isDefault && l.professionalId === null)) {
