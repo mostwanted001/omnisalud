@@ -1,4 +1,4 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { CreatePatientDto, Page, Patient, PatientListItem, UpdatePatientDto } from './patient.models';
 
@@ -14,10 +14,7 @@ export class PatientsService {
   private readonly http = inject(HttpClient);
 
   list({ q, page = 1, limit = 20, archived = false }: PatientQuery) {
-    let params = new HttpParams().set('page', page).set('limit', limit);
-    if (q) params = params.set('q', q);
-    if (archived) params = params.set('archived', 'true');
-    return this.http.get<Page<PatientListItem>>('/api/patients', { params });
+    return this.http.post<Page<PatientListItem>>('/api/patients/search', { q, page, limit, archived });
   }
 
   get(id: string) {
