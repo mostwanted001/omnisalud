@@ -98,6 +98,7 @@ describe('Auth (e2e) - login y sesión', () => {
           slug: 'demo',
           status: 'active',
           trialEndsAt: null,
+          timezone: 'America/Santiago',
         },
         branches: expect.any(Array),
         role: 'admin',
@@ -203,7 +204,8 @@ describe('Auth (e2e) - login y sesión', () => {
       expect(Object.keys(res.body).sort()).toEqual([
         'branches', 'clinic', 'clinicId', 'email', 'fullName', 'id', 'role',
       ]);
-      expect(Object.keys(res.body.clinic).sort()).toEqual(['id', 'name', 'slug', 'status', 'trialEndsAt']);
+      expect(Object.keys(res.body.clinic).sort())
+        .toEqual(['id', 'name', 'slug', 'status', 'timezone', 'trialEndsAt']);
       expectSessionBranches(res.body.branches);
       expect(res.body).not.toHaveProperty('passwordHash');
       expect(res.body).not.toHaveProperty('password_hash');

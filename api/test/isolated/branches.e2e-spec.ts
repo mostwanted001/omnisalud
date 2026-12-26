@@ -638,6 +638,7 @@ describe('Sucursales (e2e) - login y /auth/me', () => {
 
   const clinicA = (status: FixtureClinicStatus, trialEndsAt: string | null) => ({
     id: CLINIC_A.id, name: CLINIC_A.name, slug: CLINIC_A.slug, status, trialEndsAt,
+    timezone: 'America/Santiago',
   });
 
   /** Login real y /auth/me con ese token: mismo clinic y mismas branches en ambos */
@@ -686,7 +687,10 @@ describe('Sucursales (e2e) - login y /auth/me', () => {
     await setClinicStatus(CLINIC_A.id, 'past_due');
     await expectSession(
       USERS.bAdmin,
-      { id: CLINIC_B.id, name: CLINIC_B.name, slug: CLINIC_B.slug, status: 'active', trialEndsAt: null },
+      {
+        id: CLINIC_B.id, name: CLINIC_B.name, slug: CLINIC_B.slug, status: 'active', trialEndsAt: null,
+        timezone: 'America/Santiago',
+      },
       [session({ ...MAIN_B, isMain: true })],
     );
   });

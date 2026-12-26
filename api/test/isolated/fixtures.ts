@@ -267,13 +267,91 @@ export async function restoreFixtureState(): Promise<void> {
   });
 }
 
+/** Tablas de la base de la agenda, en orden de borrado (los sillones al final) */
+const SCHEDULING_TABLES = [
+  'schedule_blocks', 'schedule_block_deletions', 'professional_schedules', 'chairs',
+] as const;
+export type SchedulingTable = (typeof SCHEDULING_TABLES)[number];
+export type SchedulingRows = Record<SchedulingTable, Record<string, unknown>[]>;
+
+/** Un admin por clínica: el trigger que registra los bloqueos quitados exige un autor */
+const CLINIC_ADMINS = [USERS.aAdmin, USERS.bAdmin];
+
 /**
- * Borra las sucursales de A y B creadas por los tests (todas menos las Casa matriz) y
- * sus asignaciones, para que un bloque de tests no altere lo que ve el siguiente.
+ * Borra las filas de la agenda de A y B; con `keepMain`, solo las de sucursales creadas por
+ * los tests. Los bloqueos van primero, clínica por clínica y con app.user_id fijado: su
+ * trigger deja un registro por cada uno, que se borra en el paso siguiente.
+ */
+async function deleteScheduling(c: Client, { keepMain }: { keepMain: boolean }): Promise<void> {
+  const kept = keepMain ? [MAIN_A.id, MAIN_B.id] : [];
+  for (const admin of CLINIC_ADMINS) {
+    await c.query(`SELECT set_config('app.user_id', $1, true)`, [admin.id]);
+    for (const table of SCHEDULING_TABLES) {
+      await c.query(
+        `DELETE FROM ${table} WHERE clinic_id = $1 AND branch_id <> ALL($2::uuid[])`, [admin.clinicId, kept],
+      );
+    }
+  }
+}
+
+/**
+ * Deja la agenda de A y B como en una clínica recién creada: sin horarios, bloqueos ni
+ * registros, y un "Sillón 1" en cada sucursal (igual que el trigger branches_seed_chair).
+ */
+export async function resetScheduling(): Promise<void> {
+  await withOwner(async (c) => {
+    await deleteScheduling(c, { keepMain: false });
+    await c.query(
+      `INSERT INTO chairs (clinic_id, branch_id, name, sort_order)
+       SELECT clinic_id, id, 'Sillón 1', 10 FROM branches WHERE clinic_id = ANY($1::uuid[])`, [CLINIC_IDS],
+    );
+  });
+}
+
+/**
+ * Sobre el estado inicial, agrega en A y en B lo que necesita rls-check.cjs: un horario del
+ * dentista y un bloqueo de toda la Casa matriz.
+ */
+export async function seedSchedulingSample(): Promise<void> {
+  await withOwner(async (c) => {
+    for (const [dentist, main] of [[USERS.aDentist1, MAIN_A], [USERS.bDentist, MAIN_B]] as const) {
+      await c.query(
+        `INSERT INTO professional_schedules (clinic_id, branch_id, professional_id, weekday, start_time, end_time)
+         VALUES ($1, $2, $3, 1, '09:00', '13:00')`, [main.clinicId, main.id, dentist.id],
+      );
+      await c.query(
+        `INSERT INTO schedule_blocks (clinic_id, branch_id, starts_at, ends_at, reason, created_by)
+         VALUES ($1, $2, '2026-09-18T03:00Z', '2026-09-19T03:00Z', 'QA RLS bloqueo', $3)`,
+        [main.clinicId, main.id, dentist.id],
+      );
+    }
+  });
+}
+
+/** Solo lectura: todas las filas de la agenda de una clínica, para comparar antes/después */
+export async function readSchedulingRows(clinicId: string): Promise<SchedulingRows> {
+  return withOwner(async (c) => {
+    const out: SchedulingRows = {
+      schedule_blocks: [], schedule_block_deletions: [], professional_schedules: [], chairs: [],
+    };
+    for (const table of SCHEDULING_TABLES) {
+      const r = await c.query<Record<string, unknown>>(
+        `SELECT * FROM ${table} WHERE clinic_id = $1 ORDER BY id`, [clinicId],
+      );
+      out[table] = r.rows;
+    }
+    return out;
+  });
+}
+
+/**
+ * Borra las sucursales de A y B creadas por los tests (todas menos las Casa matriz), sus
+ * asignaciones y su agenda, para que un bloque de tests no altere lo que ve el siguiente.
  */
 export async function deleteTestBranches(): Promise<void> {
   await withOwner(async (c) => {
     const params = [CLINIC_IDS, [MAIN_A.id, MAIN_B.id]];
+    await deleteScheduling(c, { keepMain: true });
     await c.query(
       `DELETE FROM member_branches WHERE clinic_id = ANY($1::uuid[]) AND branch_id <> ALL($2::uuid[])`, params,
     );
@@ -478,7 +556,8 @@ export async function withAppQueryKilled<T>(
  * Borra solo filas de las fixtures, por UUID fijo, en orden de dependencias:
  * 1. pacientes de las clínicas A/B (los crean los tests vía API). Van primero por
  *    sus FKs a clinics, users y la compuesta (clinic_id, created_by) → clinic_members;
- * 2. asignaciones a sucursales (FKs a clinic_members y a branches) y luego sucursales,
+ * 2. agenda (bloqueos, su registro, horarios y sillones: ver deleteScheduling),
+ *    asignaciones a sucursales (FKs a clinic_members y a branches) y luego sucursales,
  *    incluidas las que crean los tests vía API;
  * 3. aranceles: ítems, aranceles, prestaciones y categorías (los siembra un trigger al
  *    crear la clínica y los crean los tests). Antes que las membresías, por las FKs de
@@ -488,8 +567,9 @@ export async function withAppQueryKilled<T>(
  * Si en el futuro hay más tablas con FK a clinics/users, agregar aquí su limpieza
  * (siempre filtrando por clinic_id IN (A, B)) antes de borrar membresías y clínicas.
  *
- * DEPENDENCIA: patients, branches, member_branches y las cuatro tablas de aranceles tienen
- * FORCE ROW LEVEL SECURITY y sus políticas son solo TO omnisalud_app, así que un dueño NO superusuario no vería ni
+ * DEPENDENCIA: patients, branches, member_branches, las cuatro tablas de aranceles y las
+ * cuatro de la agenda tienen FORCE ROW LEVEL SECURITY y sus políticas son solo TO
+ * omnisalud_app, así que un dueño NO superusuario no vería ni
  * borraría ninguna fila (el DELETE afectaría 0 filas sin error y luego fallaría la FK al
  * borrar membresías o clínicas). Hoy funciona porque omnisalud_owner es superusuario en
  * dev y los superusuarios ignoran RLS. Plan futuro (I-3, no implementado): un rol de
@@ -507,6 +587,8 @@ export async function cleanupFixtures(): Promise<void> {
     // En orden de dependencias. Nombres de tabla y condiciones: constantes de este archivo.
     const steps = [
       { table: 'patients', ...ofClinic },
+      // Ya borradas por deleteScheduling: aquí solo se comprueba que no quede nada
+      ...SCHEDULING_TABLES.map((table) => ({ table, ...ofClinic })),
       { table: 'member_branches', ...ofClinicOrUser },
       { table: 'branches', ...ofClinic },
       ...PRICING_TABLES.map((table) => ({ table, ...ofClinic })),
@@ -514,6 +596,7 @@ export async function cleanupFixtures(): Promise<void> {
       { table: 'users', where: 'id = ANY($1::uuid[])', params: [USER_IDS] },
       { table: 'clinics', where: 'id = ANY($1::uuid[])', params: [CLINIC_IDS] },
     ];
+    await deleteScheduling(c, { keepMain: false });
     for (const s of steps) {
       await c.query(`DELETE FROM ${s.table} WHERE ${s.where}`, s.params);
     }

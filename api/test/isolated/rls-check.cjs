@@ -426,6 +426,145 @@ async function check(c, name, ctx, sql, params, expect) {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // chairs, professional_schedules, schedule_blocks y schedule_block_deletions (OMNI-57):
+  // FORCE RLS; UPDATE por columnas en las dos primeras y ninguno en las otras; DELETE solo en
+  // schedule_blocks; el registro de quitados solo admite INSERT.
+  // Precondición: los datos que deja scheduling.e2e-spec.ts (seedSchedulingSample).
+  // ---------------------------------------------------------------------------
+  async function schedulingIds(ctx, main) {
+    await c.query('BEGIN');
+    try {
+      await c.query(`SELECT set_config('app.clinic_id', $1, true), set_config('app.user_id', $2, true)`, [ctx.clinic, ctx.user]);
+      const id = async (table) => (await c.query(`SELECT id FROM ${table} WHERE branch_id = $1 LIMIT 1`, [main])).rows[0]?.id;
+      return {
+        chairs: await id('chairs'),
+        professional_schedules: await id('professional_schedules'),
+        schedule_blocks: await id('schedule_blocks'),
+      };
+    } finally {
+      await c.query('ROLLBACK');
+    }
+  }
+  const sa = await schedulingIds(ctxA, A_MAIN);
+  const sb = await schedulingIds(ctxB, B_MAIN);
+  results.push({ pass: complete(sa) && complete(sb), name: 'agenda: precondición, hay sillón, horario y bloqueo en A y en B (vistos con su propio contexto)', outcome: `A=${complete(sa) ? 'sí' : 'no'} B=${complete(sb) ? 'sí' : 'no'}` });
+
+  if (complete(sa) && complete(sb)) {
+    const insertChair = (clinic, branch, name = 'QA RLS sillón') => [
+      `INSERT INTO chairs (clinic_id, branch_id, name) VALUES ($1, $2, $3)`, [clinic, branch, name]];
+    const insertSchedule = (clinic, branch, professional, start = '15:00', end = '18:00') => [
+      `INSERT INTO professional_schedules (clinic_id, branch_id, professional_id, weekday, start_time, end_time)
+       VALUES ($1, $2, $3, 1, $4, $5)`, [clinic, branch, professional, start, end]];
+    const insertBlock = (clinic, branch, createdBy, professional = null, chair = null) => [
+      `INSERT INTO schedule_blocks (clinic_id, branch_id, starts_at, ends_at, reason, created_by, professional_id, chair_id)
+       VALUES ($1, $2, '2026-10-12T03:00Z', '2026-10-13T03:00Z', 'QA RLS', $3, $4, $5)`,
+      [clinic, branch, createdBy, professional, chair]];
+
+    const uuid = 'gen_random_uuid()';
+    const common = [['id', uuid], ['clinic_id', `'${B}'`], ['branch_id', `'${A_MAIN}'`], ['created_at', 'now()']];
+    const tables = [
+      {
+        t: 'chairs', intoB: insertChair(B, B_MAIN), own: insertChair(A, A_MAIN),
+        edit: `name = 'QA RLS editado'`, locked: [...common, ['updated_at', 'now()']], canDelete: false,
+      },
+      {
+        t: 'professional_schedules', intoB: insertSchedule(B, B_MAIN, B_DENTIST), own: insertSchedule(A, A_MAIN, A_DENTIST),
+        edit: `end_time = '12:00'`,
+        locked: [...common, ['updated_at', 'now()'], ['professional_id', `'${A_ADMIN}'`]], canDelete: false,
+      },
+      {
+        t: 'schedule_blocks', intoB: insertBlock(B, B_MAIN, B_ADMIN), own: insertBlock(A, A_MAIN, A_ADMIN),
+        edit: null, canDelete: true,
+        locked: [
+          ...common, ['starts_at', 'starts_at'], ['ends_at', 'ends_at'], ['reason', `'x'`],
+          ['professional_id', 'NULL'], ['chair_id', 'NULL'], ['created_by', `'${A_RECEP}'`],
+        ],
+      },
+    ];
+    for (const { t, intoB, own, edit, locked, canDelete } of tables) {
+      await check(c, `${t} sin contexto: count(*) → 0`, null, `SELECT count(*) n FROM ${t}`, [], zero);
+      await check(c, `${t} A: SELECT de B (por clinic_id) → 0`, ctxA, `SELECT count(*) n FROM ${t} WHERE clinic_id = $1`, [B], zero);
+      await check(c, `${t} A: SELECT de B (por id) → 0`, ctxA, `SELECT count(*) n FROM ${t} WHERE id = $1`, [sb[t]], zero);
+      await check(c, `${t} A: solo se ven filas de A (control)`, ctxA, `SELECT DISTINCT clinic_id FROM ${t}`, [],
+        (o) => oneRow(o) && o.rows[0].clinic_id === A);
+      await check(c, `${t} B: no ve la fila de A`, ctxB, `SELECT count(*) n FROM ${t} WHERE id = $1`, [sa[t]], zero);
+
+      await check(c, `${t} A: INSERT con clinic_id = B → RLS 42501`, ctxA, ...intoB, rlsViolation);
+      await check(c, `${t} sin contexto: INSERT en A → RLS 42501`, null, ...own, rlsViolation);
+      await check(c, `${t} A: INSERT propio → 1 fila (control, dentro del ROLLBACK)`, ctxA, ...own, oneRow);
+
+      if (edit) {
+        await check(c, `${t} A: UPDATE de B (por id) → 0 filas`, ctxA, `UPDATE ${t} SET ${edit} WHERE id = $1`, [sb[t]], noRows);
+        await check(c, `${t} A: UPDATE de B (por clinic_id) → 0 filas`, ctxA, `UPDATE ${t} SET ${edit} WHERE clinic_id = $1`, [B], noRows);
+        await check(c, `${t} A: UPDATE de la propia → 1 fila (control)`, ctxA, `UPDATE ${t} SET ${edit} WHERE id = $1`, [sa[t]], oneRow);
+      }
+      for (const [col, value] of locked) {
+        await check(c, `${t} A: UPDATE SET ${col} de la propia → 42501 por falta de permiso`, ctxA,
+          `UPDATE ${t} SET ${col} = ${value} WHERE id = $1`, [sa[t]], noPermission);
+      }
+
+      await check(c, `${t} A: DELETE de la propia → ${canDelete ? '1 fila (permitido, dentro del ROLLBACK)' : '42501'}`, ctxA,
+        `DELETE FROM ${t} WHERE id = $1`, [sa[t]], canDelete ? oneRow : noPermission);
+      await check(c, `${t} A: DELETE de B → ${canDelete ? '0 filas' : '42501'}`, ctxA,
+        `DELETE FROM ${t} WHERE clinic_id = $1`, [B], canDelete ? noRows : noPermission);
+      await check(c, `${t} sin contexto: DELETE de todo → ${canDelete ? '0 filas' : '42501'}`, null,
+        `DELETE FROM ${t}`, [], canDelete ? noRows : noPermission);
+    }
+
+    for (const t of ['chairs', 'professional_schedules', 'schedule_blocks', 'schedule_block_deletions']) {
+      await check(c, `${t}: TRUNCATE → 42501`, ctxA, `TRUNCATE ${t} CASCADE`, [], noPermission);
+      await check(c, `${t}: RLS activado y forzado en el catálogo`, null,
+        `SELECT relrowsecurity AND relforcerowsecurity AS ok FROM pg_class WHERE oid = $1::regclass`, [`public.${t}`],
+        (o) => oneRow(o) && o.rows[0].ok === true);
+      await check(c, `${t}: ALTER TABLE NO FORCE ROW LEVEL SECURITY → 42501 (no es dueño)`, null,
+        `ALTER TABLE ${t} NO FORCE ROW LEVEL SECURITY`, [], notOwner);
+      await check(c, `${t}: ALTER TABLE DISABLE ROW LEVEL SECURITY → 42501 (no es dueño)`, null,
+        `ALTER TABLE ${t} DISABLE ROW LEVEL SECURITY`, [], notOwner);
+    }
+
+    // FKs compuestas: una fila de A no puede apuntar a nada de B, ni un bloqueo a un sillón
+    // de otra sucursal de la misma clínica
+    await check(c, 'chairs A: sucursal de B → 23503', ctxA, ...insertChair(A, B_MAIN), code('23503'));
+    await check(c, 'professional_schedules A: sucursal de B → 23503', ctxA, ...insertSchedule(A, B_MAIN, A_DENTIST), code('23503'));
+    await check(c, 'professional_schedules A: profesional de B → 23503', ctxA, ...insertSchedule(A, A_MAIN, B_DENTIST), code('23503'));
+    await check(c, 'schedule_blocks A: sucursal de B → 23503', ctxA, ...insertBlock(A, B_MAIN, A_ADMIN), code('23503'));
+    await check(c, 'schedule_blocks A: profesional de B → 23503', ctxA, ...insertBlock(A, A_MAIN, A_ADMIN, B_DENTIST), code('23503'));
+    await check(c, 'schedule_blocks A: sillón de B → 23503', ctxA, ...insertBlock(A, A_MAIN, A_ADMIN, null, sb.chairs), code('23503'));
+    await check(c, 'schedule_blocks A: autor de B → 23503', ctxA, ...insertBlock(A, A_MAIN, B_ADMIN), code('23503'));
+    await check(c, 'schedule_blocks A: sillón de otra sucursal de A → 23503', ctxA,
+      `WITH b AS (INSERT INTO branches (clinic_id, name) VALUES ('${A}', 'QA RLS otra') RETURNING id)
+       INSERT INTO schedule_blocks (clinic_id, branch_id, starts_at, ends_at, reason, created_by, chair_id)
+       SELECT '${A}', b.id, now(), now() + interval '1 hour', 'QA RLS', '${A_ADMIN}', '${sa.chairs}' FROM b`, [], code('23503'));
+    await check(c, 'schedule_blocks A: sillón propio → 1 fila (control)', ctxA, ...insertBlock(A, A_MAIN, A_ADMIN, null, sa.chairs), oneRow);
+    await check(c, 'schedule_blocks A: profesional y sillón a la vez → 23514', ctxA,
+      ...insertBlock(A, A_MAIN, A_ADMIN, A_DENTIST, sa.chairs), code('23514'));
+
+    // Tramos que se cruzan (la muestra tiene lunes de 09:00 a 13:00)
+    await check(c, 'professional_schedules A: tramo que se cruza → 23P01', ctxA,
+      ...insertSchedule(A, A_MAIN, A_DENTIST, '12:30', '15:00'), code('23P01'));
+    await check(c, 'professional_schedules A: tramo contiguo → 1 fila', ctxA,
+      ...insertSchedule(A, A_MAIN, A_DENTIST, '13:00', '15:00'), oneRow);
+
+    // Siembra del sillón al crear una sucursal, con el rol de la app
+    await check(c, 'chairs A: crear una sucursal siembra "Sillón 1"', ctxA,
+      `INSERT INTO branches (clinic_id, name) VALUES ('${A}', 'QA RLS siembra');
+       SELECT c.name FROM chairs c JOIN branches b ON b.id = c.branch_id WHERE b.name = 'QA RLS siembra'`, [],
+      (o) => oneRow(o) && o.rows[0].name === 'Sillón 1');
+
+    // Registro de bloqueos quitados
+    const log = `INSERT INTO schedule_block_deletions
+      (clinic_id, block_id, branch_id, starts_at, ends_at, block_created_by, deleted_by)
+      VALUES ($1, gen_random_uuid(), $2, now(), now(), $3, $4)`;
+    await check(c, 'schedule_block_deletions A: SELECT → 42501', ctxA, `SELECT count(*) n FROM schedule_block_deletions`, [], noPermission);
+    await check(c, 'schedule_block_deletions A: UPDATE → 42501', ctxA, `UPDATE schedule_block_deletions SET deleted_at = now()`, [], noPermission);
+    await check(c, 'schedule_block_deletions A: DELETE → 42501', ctxA, `DELETE FROM schedule_block_deletions`, [], noPermission);
+    await check(c, 'schedule_block_deletions A: INSERT en B → RLS 42501', ctxA, log, [B, B_MAIN, B_ADMIN, A_ADMIN], rlsViolation);
+    await check(c, 'schedule_block_deletions A: INSERT a nombre de otro → RLS 42501', ctxA, log, [A, A_MAIN, A_ADMIN, A_RECEP], rlsViolation);
+    await check(c, 'schedule_blocks A: DELETE sin app.user_id → falla (no se puede registrar el autor)', ctxA,
+      `SELECT set_config('app.user_id', '', true); DELETE FROM schedule_blocks WHERE id = '${sa.schedule_blocks}'`, [], (o) => !o.ok);
+  }
+
   await c.end();
   for (const r of results) console.log(`${r.pass ? 'PASA ' : 'FALLA'} | ${r.name} | ${r.outcome}`);
   const passed = results.filter((r) => r.pass).length;

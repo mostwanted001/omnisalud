@@ -63,11 +63,17 @@ function expectNoLeaks(body: unknown) {
 
 /** Forma exacta de clinic y branches en login y /auth/me con las fixtures recién sembradas */
 const SESSION_A = {
-  clinic: { id: CLINIC_A.id, name: CLINIC_A.name, slug: CLINIC_A.slug, status: 'active', trialEndsAt: null },
+  clinic: {
+    id: CLINIC_A.id, name: CLINIC_A.name, slug: CLINIC_A.slug, status: 'active', trialEndsAt: null,
+    timezone: 'America/Santiago',
+  },
   branches: [{ id: MAIN_A.id, name: MAIN_A.name, isMain: true }],
 };
 const SESSION_B = {
-  clinic: { id: CLINIC_B.id, name: CLINIC_B.name, slug: CLINIC_B.slug, status: 'active', trialEndsAt: null },
+  clinic: {
+    id: CLINIC_B.id, name: CLINIC_B.name, slug: CLINIC_B.slug, status: 'active', trialEndsAt: null,
+    timezone: 'America/Santiago',
+  },
   branches: [{ id: MAIN_B.id, name: MAIN_B.name, isMain: true }],
 };
 
