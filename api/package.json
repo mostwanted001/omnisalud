@@ -21,7 +21,8 @@
     "test:e2e": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json",
     "test:e2e:isolated": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e-isolated.json --runInBand",
     "test:rls": "node test/isolated/rls-check.cjs",
-    "db:migrate:test": "DOTENV_CONFIG_PATH=.env.test drizzle-kit migrate"
+    "db:migrate:test": "DOTENV_CONFIG_PATH=.env.test drizzle-kit migrate",
+    "import:aranceles": "ts-node --transpile-only scripts/import-aranceles/index.ts"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",

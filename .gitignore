@@ -17,6 +17,9 @@ shared/src/**/*.js
 shared/src/**/*.js.map
 shared/src/**/*.d.ts
 
+# precios reales de la clínica: no van a git
+api/scripts/import-aranceles/data/
+
 # herramientas locales
 .claude/settings.local.json
 
