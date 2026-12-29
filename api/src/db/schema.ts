@@ -5,6 +5,9 @@ import {
   foreignKey, check,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
+import {
+  APPOINTMENT_CHANNELS, APPOINTMENT_MAX_HOURS, APPOINTMENT_NOTES_MAX, APPOINTMENT_STATUSES, CANCELLATION_REASONS,
+} from '../../../shared/src/appointments';
 import { BRANCH_LIMITS } from '../../../shared/src/branches';
 import { CLINIC_LIMITS, CLINIC_SLUG_PATTERN, CLINIC_STATUSES } from '../../../shared/src/clinics';
 import {
@@ -710,5 +713,126 @@ export const scheduleBlockDeletions = pgTable('schedule_block_deletions', {
   pgPolicy('schedule_block_deletions_registrar', {
     for: 'insert', to: appRole,
     withCheck: sql`${t.clinicId} = app_clinic_id() AND ${t.deletedBy} = app_user_id()`,
+  }),
+]);
+
+// ---------------------------------------------------------------------------
+// Citas
+// ---------------------------------------------------------------------------
+
+export const appointmentStatus = pgEnum('appointment_status', APPOINTMENT_STATUSES);
+export const appointmentChannel = pgEnum('appointment_channel', APPOINTMENT_CHANNELS);
+export const cancellationReason = pgEnum('cancellation_reason', CANCELLATION_REASONS);
+
+/** Constraints de exclusión: drizzle no las expresa, se crean en la migración custom 0015 */
+export const APPOINTMENTS_PROFESSIONAL_NO_OVERLAP = 'appointments_profesional_sin_traslape';
+export const APPOINTMENTS_CHAIR_NO_OVERLAP = 'appointments_sillon_sin_traslape';
+
+// Las citas no canceladas de un mismo profesional (en toda la clínica) o de un mismo sillón
+// no se traslapan: constraints de exclusión de arriba. Que caiga fuera del horario o sobre un
+// bloqueo sí se permite: eso lo advierte la interfaz.
+export const appointments = pgTable('appointments', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clinicId: uuid('clinic_id').notNull().references(() => clinics.id),
+  branchId: uuid('branch_id').notNull(),
+  patientId: uuid('patient_id').notNull(),
+  professionalId: uuid('professional_id').notNull(),
+  chairId: uuid('chair_id').notNull(),
+  startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+  status: appointmentStatus('status').notNull().default('scheduled'),
+  cancellationReason: cancellationReason('cancellation_reason'),
+  channel: appointmentChannel('channel').notNull(),
+  notes: text('notes'),
+  createdBy: uuid('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  // La mantiene el trigger appointments_updated_at (migración custom)
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  // Destino de la FK compuesta de appointment_status_history (regla 5)
+  unique('appointments_clinica_id_unico').on(t.clinicId, t.id),
+  // Regla 5: todo lo que apunta una cita es de esta misma clínica
+  foreignKey({
+    name: 'appointments_sucursal_fk',
+    columns: [t.clinicId, t.branchId],
+    foreignColumns: [branches.clinicId, branches.id],
+  }),
+  foreignKey({
+    name: 'appointments_paciente_fk',
+    columns: [t.clinicId, t.patientId],
+    foreignColumns: [patients.clinicId, patients.id],
+  }),
+  foreignKey({
+    name: 'appointments_profesional_fk',
+    columns: [t.clinicId, t.professionalId],
+    foreignColumns: [clinicMembers.clinicId, clinicMembers.userId],
+  }),
+  // El sillón debe ser de esa misma sucursal
+  foreignKey({
+    name: 'appointments_sillon_fk',
+    columns: [t.clinicId, t.branchId, t.chairId],
+    foreignColumns: [chairs.clinicId, chairs.branchId, chairs.id],
+  }),
+  foreignKey({
+    name: 'appointments_autor_miembro_fk',
+    columns: [t.clinicId, t.createdBy],
+    foreignColumns: [clinicMembers.clinicId, clinicMembers.userId],
+  }),
+  index('appointments_sucursal_inicio_idx').on(t.clinicId, t.branchId, t.startsAt),
+  index('appointments_paciente_inicio_idx').on(t.clinicId, t.patientId, t.startsAt),
+
+  check('appointments_orden', sql`${t.endsAt} > ${t.startsAt}`),
+  check('appointments_duracion_maxima',
+    sql`${t.endsAt} - ${t.startsAt} <= interval '${sql.raw(String(APPOINTMENT_MAX_HOURS))} hours'`),
+  // Motivo obligatorio al cancelar, y solo al cancelar
+  check('appointments_motivo_coherente',
+    sql`(${t.status} = 'cancelled') = (${t.cancellationReason} IS NOT NULL)`),
+  lenBetween('appointments_notes_largo', t.notes, APPOINTMENT_NOTES_MAX),
+
+  // Sin política ni GRANT de DELETE: una cita se cancela (status), no se borra.
+  pgPolicy('appointments_ver', {
+    for: 'select', to: appRole,
+    using: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('appointments_crear', {
+    for: 'insert', to: appRole,
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+  pgPolicy('appointments_editar', {
+    for: 'update', to: appRole,
+    using: deEstaClinica(t.clinicId),
+    withCheck: deEstaClinica(t.clinicId),
+  }),
+]);
+
+// Quién cambió el estado de cada cita, cuándo y de cuál a cuál. La llena el trigger
+// appointments_log_status, también al crearla (from_status NULL). La app solo inserta.
+export const appointmentStatusHistory = pgTable('appointment_status_history', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  clinicId: uuid('clinic_id').notNull().references(() => clinics.id),
+  appointmentId: uuid('appointment_id').notNull(),
+  fromStatus: appointmentStatus('from_status'),
+  toStatus: appointmentStatus('to_status').notNull(),
+  cancellationReason: cancellationReason('cancellation_reason'),
+  channel: appointmentChannel('channel').notNull(), // el de la cita tras el cambio
+  changedBy: uuid('changed_by').notNull(),
+  changedAt: timestamp('changed_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  foreignKey({
+    name: 'appointment_status_history_cita_fk',
+    columns: [t.clinicId, t.appointmentId],
+    foreignColumns: [appointments.clinicId, appointments.id],
+  }),
+  foreignKey({
+    name: 'appointment_status_history_autor_fk',
+    columns: [t.clinicId, t.changedBy],
+    foreignColumns: [clinicMembers.clinicId, clinicMembers.userId],
+  }),
+  index('appointment_status_history_cita_idx').on(t.clinicId, t.appointmentId, t.changedAt),
+
+  // Única política: insertar en la propia clínica y a nombre propio
+  pgPolicy('appointment_status_history_registrar', {
+    for: 'insert', to: appRole,
+    withCheck: sql`${t.clinicId} = app_clinic_id() AND ${t.changedBy} = app_user_id()`,
   }),
 ]);

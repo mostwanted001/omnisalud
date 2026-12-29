@@ -6,3 +6,4 @@ export * from './clinics';
 export * from './branches';
 export * from './services';
 export * from './scheduling';
+export * from './appointments';
