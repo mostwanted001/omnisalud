@@ -1,0 +1,66 @@
+<section class="mx-auto max-w-6xl p-4">
+  <header class="mb-4 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-3">
+      <h1 class="text-xl font-semibold text-ink">Agenda semanal</h1>
+      <a routerLink="/agenda" class="text-sm text-blue-600 hover:underline">Ver día</a>
+    </div>
+    <div class="flex items-center gap-2">
+      @if (professionals().length > 0) {
+        <select
+          class="rounded-md border border-gray-200 px-2 py-1 text-sm"
+          [value]="professionalId() ?? ''"
+          (change)="selectProfessional($any($event.target).value)"
+        >
+          @for (p of professionals(); track p.userId) {
+            <option [value]="p.userId">{{ p.fullName }}</option>
+          }
+        </select>
+      }
+      <button type="button" (click)="prevWeek()" class="rounded-md border border-gray-200 px-3 py-1" aria-label="Semana anterior">←</button>
+      <button type="button" (click)="thisWeek()" class="rounded-md border border-gray-200 px-3 py-1 text-sm">Esta semana</button>
+      <button type="button" (click)="nextWeek()" class="rounded-md border border-gray-200 px-3 py-1" aria-label="Semana siguiente">→</button>
+    </div>
+  </header>
+
+  @if (!branch.current()) {
+    <p class="text-gray-500">Selecciona una sucursal para ver la agenda.</p>
+  } @else if (!professionalId()) {
+    <p class="text-gray-500">No hay profesionales con horario en esta sucursal.</p>
+  } @else {
+    @if (error()) {
+      <p class="mb-2 text-red-600">No se pudo cargar la disponibilidad.</p>
+    }
+    <div class="overflow-auto rounded-lg border border-gray-200" style="max-height: 70vh">
+      <table class="w-full border-collapse text-sm">
+        <thead class="sticky top-0 bg-white">
+          <tr>
+            <th class="w-16 border-b border-r border-gray-200 p-1 text-xs font-medium text-gray-500">Hora</th>
+            @for (day of weekDays(); track day) {
+              <th class="border-b border-gray-200 p-1 text-xs font-medium text-ink" [class.bg-blue-50]="isToday(day)">
+                {{ dayLabel(day) }}
+              </th>
+            }
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of rows; track row.min) {
+            <tr>
+              <td class="w-16 border-r border-gray-100 p-1 text-right align-top text-xs text-gray-400">{{ row.label }}</td>
+              @for (day of weekDays(); track day) {
+                <td
+                  class="h-5 border-b border-gray-100"
+                  [class.bg-emerald-200]="isAvailable(day, row.min)"
+                  [class.bg-blue-50]="isToday(day) && !isAvailable(day, row.min)"
+                ></td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+    <p class="mt-2 text-xs text-gray-500">
+      <span class="mr-1 inline-block h-3 w-3 rounded-sm bg-emerald-200 align-middle"></span>
+      Horas disponibles. Las citas aparecerán aquí cuando estén listas.
+    </p>
+  }
+</section>

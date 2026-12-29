@@ -18,7 +18,11 @@ export const routes: Routes = [
       { path: '', title: 'Inicio · OmniSalud',
         loadComponent: () => import('./features/home/home').then((m) => m.Home) },
 
-      { path: 'agenda', title: 'Agenda · OmniSalud', data: { title: 'Agenda' }, loadComponent: soon },
+      { path: 'agenda', title: 'Agenda · OmniSalud', data: { title: 'Agenda' },
+        loadComponent: () => import('./features/agenda/agenda-day/agenda-day').then((m) => m.AgendaDay) },
+
+        { path: 'agenda/semana', title: 'Agenda semanal · OmniSalud', data: { title: 'Agenda' },
+        loadComponent: () => import('./features/agenda/agenda-week/agenda-week').then((m) => m.AgendaWeek) },
 
       { path: 'pacientes', title: 'Pacientes · OmniSalud',
         loadComponent: () => import('./features/patients/patients-list/patients-list').then((m) => m.PatientsList) },

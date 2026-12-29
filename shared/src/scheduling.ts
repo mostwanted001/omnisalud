@@ -122,7 +122,7 @@ function offsetAt(instant: number, timeZone: string): number {
   for (const { type, value } of formatterOf(timeZone).formatToParts(instant)) {
     if (type !== 'literal') parts[type] = Number(value);
   }
-  const wall = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  const wall = Date.UTC(parts['year'], parts['month'] - 1, parts['day'], parts['hour'], parts['minute'], parts['second']);
   return wall - Math.floor(instant / 1000) * 1000;
 }
 

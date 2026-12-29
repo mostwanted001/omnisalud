@@ -1,0 +1,47 @@
+<section class="mx-auto max-w-5xl p-4">
+  <header class="mb-6 flex items-center justify-between gap-4">
+    <div>
+      <h1 class="text-xl font-semibold text-ink">Agenda</h1>
+      @if (branch.current(); as b) {
+        <p class="text-sm text-gray-500">{{ b.name }}</p>
+      }
+    </div>
+    <div class="flex items-center gap-2">
+      <button type="button" (click)="prev()" class="rounded-md border border-gray-200 px-3 py-1" aria-label="Día anterior">←</button>
+      <button type="button" (click)="goToday()" [disabled]="isToday()" class="rounded-md border border-gray-200 px-3 py-1 text-sm disabled:opacity-50">Hoy</button>
+      <button type="button" (click)="next()" class="rounded-md border border-gray-200 px-3 py-1" aria-label="Día siguiente">→</button>
+    </div>
+  </header>
+
+  <p class="mb-4 font-medium text-ink">{{ dayLabel() }}</p>
+
+  @if (!branch.current()) {
+    <p class="text-gray-500">Selecciona una sucursal para ver la agenda.</p>
+  } @else if (loading()) {
+    <app-list-skeleton [rows]="3" [cols]="['40%', '25%']" label="Cargando agenda" />
+  } @else if (error()) {
+    <p class="text-red-600">No se pudo cargar la agenda. Intenta de nuevo.</p>
+  } @else if (rows().length === 0) {
+    <p class="text-gray-500">No hay profesionales con horario en esta sucursal.</p>
+  } @else {
+    <div class="space-y-4">
+      @for (row of rows(); track row.member.userId) {
+        <article class="rounded-lg border border-gray-200 p-4">
+          <header class="mb-2 flex items-baseline justify-between">
+            <h2 class="font-medium text-ink">{{ row.member.fullName }}</h2>
+            <span class="text-xs text-gray-500">{{ roleLabel[row.member.role] }}</span>
+          </header>
+          @if (row.windows.length === 0) {
+            <p class="text-sm text-gray-500">Sin atención este día</p>
+          } @else {
+            <ul class="flex flex-wrap gap-2">
+              @for (w of row.windows; track w.startsAt) {
+                <li class="rounded-md bg-gray-100 px-3 py-1 text-sm text-ink">{{ windowLabel(w) }}</li>
+              }
+            </ul>
+          }
+        </article>
+      }
+    </div>
+  }
+</section>
