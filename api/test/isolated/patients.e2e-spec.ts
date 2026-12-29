@@ -2,8 +2,9 @@
  * Pacientes (e2e) contra omnisalud_test, siempre a través de la API.
  * Correr con: npm run test:e2e:isolated
  *
- * - Los pacientes se crean por la API; globalSetup borra los de A/B antes de la
- *   suite (por eso los correlativos de A y B empiezan en 1) y globalTeardown al final.
+ * - Los pacientes se crean por la API. Al empezar se borran los de A/B que hayan dejado
+ *   otras suites (por eso los correlativos empiezan en 1), y al terminar se repone la cita
+ *   que necesita rls-check.cjs. globalTeardown borra todo al final.
  * - Tokens firmados con la clave real de la app (JwtService): el guard igual consulta
  *   la membresía vigente en la BD. Así no se gastan logins (5/min) ni tiempo de argon2.
  * - Throttler: 100 requests/min por handler, IP e instancia de la app → cada describe
@@ -19,7 +20,9 @@ import { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
 import { configureApp } from '../../src/app.setup';
 import { computeRutCheckDigit } from '../../../shared/src/rut';
-import { CLINIC_B, USERS, restoreFixtureState, setMemberRole, type FixtureUser } from './fixtures';
+import {
+  CLINIC_B, USERS, resetPatients, restoreFixtureState, seedAppointmentSample, setMemberRole, type FixtureUser,
+} from './fixtures';
 
 // ---------------------------------------------------------------------------
 // Infraestructura
@@ -216,6 +219,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Consola: cualquier cosa escrita fuera del logger de Nest también se revisa
 let consoleSpies: jest.SpyInstance[] = [];
+beforeAll(resetPatients);
 beforeAll(() => {
   const grab = (...a: unknown[]) => { consoleLines.push(a.map(String).join(' ')); };
   consoleSpies = [
@@ -228,6 +232,7 @@ beforeAll(() => {
 afterAll(async () => {
   consoleSpies.forEach((s) => s.mockRestore());
   await restoreFixtureState();
+  await seedAppointmentSample();
 });
 
 // ---------------------------------------------------------------------------

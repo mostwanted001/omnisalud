@@ -10,7 +10,7 @@ import { SchedulesController } from './schedules.controller';
 import { SchedulesService } from './schedules.service';
 
 // Base de la agenda. DatabaseService viene de DatabaseModule (global); BranchAccessService,
-// de BranchesModule. Las citas (OMNI-32) se apoyan en este módulo.
+// de BranchesModule. Las citas están en AppointmentsModule.
 @Module({
   imports: [BranchesModule],
   controllers: [ChairsController, SchedulesController, ScheduleBlocksController, AvailabilityController],

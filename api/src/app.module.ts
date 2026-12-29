@@ -13,6 +13,7 @@ import { BranchesModule } from './branches/branches.module';
 import { PricingModule } from './pricing/pricing.module';
 import { MembersModule } from './members/members.module';
 import { SchedulingModule } from './scheduling/scheduling.module';
+import { AppointmentsModule } from './appointments/appointments.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { SchedulingModule } from './scheduling/scheduling.module';
     PricingModule,
     MembersModule,
     SchedulingModule,
+    AppointmentsModule,
   ],
   controllers: [HealthController],
   // Guards globales, todos aquí para que el orden sea explícito (se ejecutan en este orden):

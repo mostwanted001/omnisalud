@@ -20,7 +20,7 @@ import { AppModule } from '../../src/app.module';
 import { configureApp } from '../../src/app.setup';
 import {
   CLINIC_A, CLINIC_B, MAIN_A, MAIN_B, USERS, type FixtureRole, type FixtureUser,
-  deleteTestBranches, readSchedulingRows, resetScheduling, restoreFixtureState, seedSchedulingSample,
+  deleteTestBranches, readSchedulingRows, resetScheduling, restoreFixtureState, seedAppointmentSample, seedSchedulingSample,
   setClinicTimezone, setMemberRole, setMembershipActive, setUserActive,
 } from './fixtures';
 
@@ -56,6 +56,7 @@ function useApp({ reset = true } = {}): AppOf {
 afterAll(async () => {
   await resetScheduling();
   await seedSchedulingSample();
+  await seedAppointmentSample(); // resetScheduling también borra las citas
 });
 
 // Los datos de contacto de /members los descarta su propia prueba, que exige la forma exacta

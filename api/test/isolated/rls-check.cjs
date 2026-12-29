@@ -565,6 +565,98 @@ async function check(c, name, ctx, sql, params, expect) {
       `SELECT set_config('app.user_id', '', true); DELETE FROM schedule_blocks WHERE id = '${sa.schedule_blocks}'`, [], (o) => !o.ok);
   }
 
+  // ---------------------------------------------------------------------------
+  // appointments y appointment_status_history (OMNI-32): FORCE RLS; UPDATE por columnas y sin
+  // DELETE en las citas; el historial solo admite INSERT.
+  // Precondición: la cita que deja seedAppointmentSample (2-nov-2026, 13:00 a 13:30 UTC).
+  // ---------------------------------------------------------------------------
+  async function appointmentOf(ctx) {
+    await c.query('BEGIN');
+    try {
+      await c.query(`SELECT set_config('app.clinic_id', $1, true), set_config('app.user_id', $2, true)`, [ctx.clinic, ctx.user]);
+      return (await c.query(`SELECT id, patient_id, chair_id FROM appointments WHERE starts_at = '2026-11-02T13:00Z'`)).rows[0];
+    } finally {
+      await c.query('ROLLBACK');
+    }
+  }
+  const qa = await appointmentOf(ctxA);
+  const qb = await appointmentOf(ctxB);
+  results.push({ pass: Boolean(qa && qb), name: 'citas: precondición, hay una cita en A y en B (vistas con su propio contexto)', outcome: `A=${qa ? 'sí' : 'no'} B=${qb ? 'sí' : 'no'}` });
+
+  if (qa && qb) {
+    const t = 'appointments';
+    const COLS = `INSERT INTO appointments (clinic_id, branch_id, patient_id, professional_id, chair_id, created_by, starts_at, ends_at, status, cancellation_reason, channel)`;
+    const insert = (over = {}) => {
+      const v = {
+        clinic: A, branch: A_MAIN, patient: qa.patient_id, professional: A_DENTIST, chair: qa.chair_id, author: A_ADMIN,
+        start: '2026-11-02T15:00Z', end: '2026-11-02T15:30Z', status: 'scheduled', reason: null, ...over,
+      };
+      return [`${COLS} VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'phone')`, Object.values(v)];
+    };
+    const intoB = insert({ clinic: B, branch: B_MAIN, patient: qb.patient_id, professional: B_DENTIST, chair: qb.chair_id, author: B_ADMIN });
+
+    await check(c, `${t} sin contexto: count(*) → 0`, null, `SELECT count(*) n FROM ${t}`, [], zero);
+    await check(c, `${t} A: SELECT de B (por clinic_id) → 0`, ctxA, `SELECT count(*) n FROM ${t} WHERE clinic_id = $1`, [B], zero);
+    await check(c, `${t} A: SELECT de B (por id) → 0`, ctxA, `SELECT count(*) n FROM ${t} WHERE id = $1`, [qb.id], zero);
+    await check(c, `${t} B: no ve la fila de A`, ctxB, `SELECT count(*) n FROM ${t} WHERE id = $1`, [qa.id], zero);
+    await check(c, `${t} A: INSERT con clinic_id = B → RLS 42501`, ctxA, ...intoB, rlsViolation);
+    await check(c, `${t} sin contexto: INSERT en A → RLS 42501`, null, ...insert(), rlsViolation);
+    await check(c, `${t} A: INSERT propio → 1 fila (control, dentro del ROLLBACK)`, ctxA, ...insert(), oneRow);
+    await check(c, `${t} A: UPDATE de B (por id) → 0 filas`, ctxA, `UPDATE ${t} SET notes = 'x' WHERE id = $1`, [qb.id], noRows);
+    await check(c, `${t} A: UPDATE de B (por clinic_id) → 0 filas`, ctxA, `UPDATE ${t} SET notes = 'x' WHERE clinic_id = $1`, [B], noRows);
+    await check(c, `${t} A: UPDATE de las columnas editables de la propia → 1 fila (control)`, ctxA,
+      `UPDATE ${t} SET professional_id = professional_id, chair_id = chair_id, starts_at = starts_at, ends_at = ends_at,
+         status = 'cancelled', cancellation_reason = 'clinic', channel = 'email', notes = 'x' WHERE id = $1`, [qa.id], oneRow);
+    for (const col of ['id', 'clinic_id', 'branch_id', 'patient_id', 'created_by', 'created_at', 'updated_at']) {
+      await check(c, `${t} A: UPDATE SET ${col} de la propia → 42501 por falta de permiso`, ctxA,
+        `UPDATE ${t} SET ${col} = ${col} WHERE id = $1`, [qa.id], noPermission);
+    }
+    await check(c, `${t} A: DELETE de la propia → 42501`, ctxA, `DELETE FROM ${t} WHERE id = $1`, [qa.id], noPermission);
+
+    for (const table of ['appointments', 'appointment_status_history']) {
+      await check(c, `${table}: TRUNCATE → 42501`, ctxA, `TRUNCATE ${table} CASCADE`, [], noPermission);
+      await check(c, `${table}: RLS activado y forzado en el catálogo`, null,
+        `SELECT relrowsecurity AND relforcerowsecurity AS ok FROM pg_class WHERE oid = $1::regclass`, [`public.${table}`],
+        (o) => oneRow(o) && o.rows[0].ok === true);
+      await check(c, `${table}: ALTER TABLE DISABLE ROW LEVEL SECURITY → 42501 (no es dueño)`, null,
+        `ALTER TABLE ${table} DISABLE ROW LEVEL SECURITY`, [], notOwner);
+    }
+
+    // FKs compuestas: una cita de A no puede apuntar a nada de B, ni a un sillón de otra sucursal
+    const foreign = {
+      branch: B_MAIN, patient: qb.patient_id, professional: B_DENTIST, chair: qb.chair_id, author: B_ADMIN,
+    };
+    for (const [key, value] of Object.entries(foreign)) {
+      await check(c, `${t} A: ${key} de B → 23503`, ctxA, ...insert({ [key]: value }), code('23503'));
+    }
+    await check(c, `${t} A: sillón de otra sucursal de A → 23503`, ctxA,
+      `WITH b AS (INSERT INTO branches (clinic_id, name) VALUES ('${A}', 'QA RLS otra') RETURNING id)
+       ${COLS} SELECT '${A}', b.id, '${qa.patient_id}', '${A_DENTIST}', '${qa.chair_id}', '${A_ADMIN}',
+         now(), now() + interval '1 hour', 'scheduled', NULL, 'phone' FROM b`, [], code('23503'));
+
+    // Traslape: la muestra ocupa a A_DENTIST y su sillón de 13:00 a 13:30
+    const overlap = { start: '2026-11-02T13:15Z', end: '2026-11-02T13:45Z' };
+    await check(c, `${t} A: traslape → 23P01`, ctxA, ...insert(overlap), code('23P01'));
+    await check(c, `${t} A: traslape solo del sillón → 23P01`, ctxA, ...insert({ ...overlap, professional: A_ADMIN }), code('23P01'));
+    await check(c, `${t} A: traslape de una cancelada → 1 fila`, ctxA,
+      ...insert({ ...overlap, status: 'cancelled', reason: 'patient' }), oneRow);
+    await check(c, `${t} A: contigua → 1 fila`, ctxA, ...insert({ start: '2026-11-02T13:30Z', end: '2026-11-02T14:00Z' }), oneRow);
+    await check(c, `${t} A: cancelada sin motivo → 23514`, ctxA, ...insert({ status: 'cancelled' }), code('23514'));
+    await check(c, `${t} A: motivo sin cancelar → 23514`, ctxA, ...insert({ reason: 'patient' }), code('23514'));
+
+    // Historial
+    const h = 'appointment_status_history';
+    const log = `INSERT INTO ${h} (clinic_id, appointment_id, to_status, channel, changed_by) VALUES ($1, $2, 'confirmed', 'phone', $3)`;
+    await check(c, `${h} A: SELECT → 42501`, ctxA, `SELECT count(*) n FROM ${h}`, [], noPermission);
+    await check(c, `${h} A: UPDATE → 42501`, ctxA, `UPDATE ${h} SET changed_at = now()`, [], noPermission);
+    await check(c, `${h} A: DELETE → 42501`, ctxA, `DELETE FROM ${h}`, [], noPermission);
+    await check(c, `${h} A: INSERT en B → RLS 42501`, ctxA, log, [B, qb.id, A_ADMIN], rlsViolation);
+    await check(c, `${h} A: INSERT a nombre de otro → RLS 42501`, ctxA, log, [A, qa.id, A_RECEP], rlsViolation);
+    await check(c, `${h} A: INSERT sobre una cita de B → 23503`, ctxA, log, [A, qb.id, A_ADMIN], code('23503'));
+    await check(c, `${t} A: cambiar el estado sin app.user_id → falla (no se puede registrar el autor)`, ctxA,
+      `SELECT set_config('app.user_id', '', true); UPDATE ${t} SET status = 'confirmed' WHERE id = '${qa.id}'`, [], (o) => !o.ok);
+  }
+
   await c.end();
   for (const r of results) console.log(`${r.pass ? 'PASA ' : 'FALLA'} | ${r.name} | ${r.outcome}`);
   const passed = results.filter((r) => r.pass).length;

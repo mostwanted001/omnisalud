@@ -13,7 +13,7 @@ import { blocksTouching } from './schedule-blocks.service';
 import { assertDayRange, clinicTimeZone, findProfessional } from './scheduling-access';
 import { toLocalTimes } from './schedules.service';
 
-/** Franjas libres de un profesional: horario menos bloqueos. Las citas se restarán en OMNI-32. */
+/** Franjas libres de un profesional: horario menos bloqueos. No resta las citas (GET /appointments). */
 @Injectable()
 export class AvailabilityService {
   constructor(

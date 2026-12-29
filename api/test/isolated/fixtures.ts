@@ -274,16 +274,33 @@ const SCHEDULING_TABLES = [
 export type SchedulingTable = (typeof SCHEDULING_TABLES)[number];
 export type SchedulingRows = Record<SchedulingTable, Record<string, unknown>[]>;
 
-/** Un admin por clínica: el trigger que registra los bloqueos quitados exige un autor */
+/** Tablas de citas, en orden de borrado. Van antes que pacientes y sillones, por sus FKs. */
+const APPOINTMENT_TABLES = ['appointment_status_history', 'appointments'] as const;
+export type AppointmentRows = Record<(typeof APPOINTMENT_TABLES)[number], Record<string, unknown>[]>;
+
+/** Un admin por clínica: los triggers de bloqueos quitados y de estados exigen un autor */
 const CLINIC_ADMINS = [USERS.aAdmin, USERS.bAdmin];
+
+/** Borra las citas de A y B, y su historial, salvo las de las sucursales `kept` */
+async function deleteAppointments(c: Client, kept: string[] = []): Promise<void> {
+  const params = [CLINIC_IDS, kept];
+  const where = 'clinic_id = ANY($1::uuid[]) AND branch_id <> ALL($2::uuid[])';
+  await c.query(
+    `DELETE FROM appointment_status_history
+     WHERE appointment_id IN (SELECT id FROM appointments WHERE ${where})`, params,
+  );
+  await c.query(`DELETE FROM appointments WHERE ${where}`, params);
+}
 
 /**
  * Borra las filas de la agenda de A y B; con `keepMain`, solo las de sucursales creadas por
- * los tests. Los bloqueos van primero, clínica por clínica y con app.user_id fijado: su
- * trigger deja un registro por cada uno, que se borra en el paso siguiente.
+ * los tests. Las citas van antes que los sillones. Los bloqueos, clínica por clínica y con
+ * app.user_id fijado: su trigger deja un registro por cada uno, que se borra en el paso
+ * siguiente.
  */
 async function deleteScheduling(c: Client, { keepMain }: { keepMain: boolean }): Promise<void> {
   const kept = keepMain ? [MAIN_A.id, MAIN_B.id] : [];
+  await deleteAppointments(c, kept);
   for (const admin of CLINIC_ADMINS) {
     await c.query(`SELECT set_config('app.user_id', $1, true)`, [admin.id]);
     for (const table of SCHEDULING_TABLES) {
@@ -295,8 +312,8 @@ async function deleteScheduling(c: Client, { keepMain }: { keepMain: boolean }):
 }
 
 /**
- * Deja la agenda de A y B como en una clínica recién creada: sin horarios, bloqueos ni
- * registros, y un "Sillón 1" en cada sucursal (igual que el trigger branches_seed_chair).
+ * Deja la agenda de A y B como en una clínica recién creada: sin citas, horarios, bloqueos
+ * ni registros, y un "Sillón 1" en cada sucursal (igual que el trigger branches_seed_chair).
  */
 export async function resetScheduling(): Promise<void> {
   await withOwner(async (c) => {
@@ -325,6 +342,56 @@ export async function seedSchedulingSample(): Promise<void> {
         [main.clinicId, main.id, dentist.id],
       );
     }
+  });
+}
+
+/** Borra las citas de A y B; deja sillones, horarios y pacientes */
+export async function resetAppointments(): Promise<void> {
+  await withOwner((c) => deleteAppointments(c));
+}
+
+/** Borra los pacientes de A y B, y sus citas: los correlativos vuelven a empezar en 1 */
+export async function resetPatients(): Promise<void> {
+  await withOwner(async (c) => {
+    await deleteAppointments(c);
+    await c.query(`DELETE FROM patients WHERE clinic_id = ANY($1::uuid[])`, [CLINIC_IDS]);
+  });
+}
+
+/**
+ * Agrega en A y en B la cita que necesita rls-check.cjs (2 de noviembre de 2026, 13:00 a
+ * 13:30 UTC), con cualquier paciente de la clínica o uno nuevo. Exige que no haya citas.
+ */
+export async function seedAppointmentSample(): Promise<void> {
+  await withOwner(async (c) => {
+    for (const [dentist, main] of [[USERS.aDentist1, MAIN_A], [USERS.bDentist, MAIN_B]] as const) {
+      await c.query(`SELECT set_config('app.user_id', $1, true)`, [dentist.id]);
+      await c.query(
+        `INSERT INTO patients (clinic_id, internal_number, document_type, document_number, first_name, last_name, created_by)
+         SELECT $1, 1, 'pasaporte', 'QARLSCITA', 'QA', 'Cita', $2
+         WHERE NOT EXISTS (SELECT 1 FROM patients WHERE clinic_id = $1)`, [main.clinicId, dentist.id],
+      );
+      await c.query(
+        `INSERT INTO appointments
+           (clinic_id, branch_id, patient_id, professional_id, chair_id, starts_at, ends_at, channel, created_by)
+         VALUES ($1, $2, (SELECT id FROM patients WHERE clinic_id = $1 LIMIT 1), $3,
+           (SELECT id FROM chairs WHERE branch_id = $2 AND is_active LIMIT 1),
+           '2026-11-02T13:00Z', '2026-11-02T13:30Z', 'phone', $3)`, [main.clinicId, main.id, dentist.id],
+      );
+    }
+  });
+}
+
+/** Solo lectura: citas e historial de una clínica (la app no puede leer el historial) */
+export async function readAppointmentRows(clinicId: string): Promise<AppointmentRows> {
+  return withOwner(async (c) => {
+    const read = async (table: string, order: string) => (await c.query<Record<string, unknown>>(
+      `SELECT * FROM ${table} WHERE clinic_id = $1 ORDER BY ${order}`, [clinicId],
+    )).rows;
+    return {
+      appointment_status_history: await read('appointment_status_history', 'changed_at, id'),
+      appointments: await read('appointments', 'id'),
+    };
   });
 }
 
@@ -554,8 +621,9 @@ export async function withAppQueryKilled<T>(
 
 /**
  * Borra solo filas de las fixtures, por UUID fijo, en orden de dependencias:
- * 1. pacientes de las clínicas A/B (los crean los tests vía API). Van primero por
- *    sus FKs a clinics, users y la compuesta (clinic_id, created_by) → clinic_members;
+ * 1. citas y su historial, y luego los pacientes de las clínicas A/B (los crean los tests
+ *    vía API), por sus FKs a clinics, users y la compuesta (clinic_id, created_by) →
+ *    clinic_members;
  * 2. agenda (bloqueos, su registro, horarios y sillones: ver deleteScheduling),
  *    asignaciones a sucursales (FKs a clinic_members y a branches) y luego sucursales,
  *    incluidas las que crean los tests vía API;
@@ -567,8 +635,8 @@ export async function withAppQueryKilled<T>(
  * Si en el futuro hay más tablas con FK a clinics/users, agregar aquí su limpieza
  * (siempre filtrando por clinic_id IN (A, B)) antes de borrar membresías y clínicas.
  *
- * DEPENDENCIA: patients, branches, member_branches, las cuatro tablas de aranceles y las
- * cuatro de la agenda tienen FORCE ROW LEVEL SECURITY y sus políticas son solo TO
+ * DEPENDENCIA: patients, branches, member_branches, las cuatro tablas de aranceles, las
+ * cuatro de la agenda y las dos de citas tienen FORCE ROW LEVEL SECURITY y sus políticas son solo TO
  * omnisalud_app, así que un dueño NO superusuario no vería ni
  * borraría ninguna fila (el DELETE afectaría 0 filas sin error y luego fallaría la FK al
  * borrar membresías o clínicas). Hoy funciona porque omnisalud_owner es superusuario en
@@ -586,6 +654,7 @@ export async function cleanupFixtures(): Promise<void> {
     };
     // En orden de dependencias. Nombres de tabla y condiciones: constantes de este archivo.
     const steps = [
+      ...APPOINTMENT_TABLES.map((table) => ({ table, ...ofClinic })),
       { table: 'patients', ...ofClinic },
       // Ya borradas por deleteScheduling: aquí solo se comprueba que no quede nada
       ...SCHEDULING_TABLES.map((table) => ({ table, ...ofClinic })),
